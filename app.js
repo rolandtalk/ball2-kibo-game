@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b2';
-import { sound } from './audio.js?v=20261231b2';
+import { initI18n, t } from './i18n.js?v=20261231b3';
+import { sound } from './audio.js?v=20261231b3';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -233,6 +233,7 @@ scene.background = new THREE.Color(0x040b16);
 scene.fog = new THREE.FogExp2(0x061224, 0.036);
 
 const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.06, 65);
+camera.rotation.order = 'YXZ';
 scene.add(camera);
 
 // Lighting
@@ -255,6 +256,8 @@ const state = {
   elapsed: 0,
   playerPos: new THREE.Vector3(0, 1.15, START_Z),
   playerVel: new THREE.Vector3(0, 0, 0),
+  lookYaw: 0,
+  lookPitch: 0,
   shake: 0,
   bumpCooldown: 0,
 
@@ -1148,9 +1151,7 @@ function rayIntersectsBox(origin, dir, boxCenter, hx, hy, hz, maxT) {
   return tmin > 0 ? tmin : null;
 }
 
-function updateScannerBeam(dt) {
-  const diff = DIFFICULTIES[state.difficulty];
-
+function updateLookOrientation(dt) {
   // Keyboard arrow fallback for aiming joystick
   const arrowSpeed = 2.6;
   let keyAimActive = false;
@@ -1159,9 +1160,9 @@ function updateScannerBeam(dt) {
   if (state.keys.has('ArrowUp'))    { state.joyY = Math.max(-1, state.joyY - arrowSpeed * dt); keyAimActive = true; }
   if (state.keys.has('ArrowDown'))  { state.joyY = Math.min( 1, state.joyY + arrowSpeed * dt); keyAimActive = true; }
 
-  // Gently spring joystick back toward center only if neither touch joystick nor arrow keys active
+  // Gently spring joystick back toward hallway center when released
   if (state.joyPointerId === null && !keyAimActive) {
-    const decay = Math.exp(-5.5 * dt);
+    const decay = Math.exp(-5.0 * dt);
     state.joyX *= decay;
     state.joyY *= decay;
     if (Math.abs(state.joyX) < 0.005) state.joyX = 0;
@@ -1171,19 +1172,27 @@ function updateScannerBeam(dt) {
     updateJoystickKnobVisual();
   }
 
-  // Beam origin slightly below Int-Ball2's optical sensor so the cone is clearly visible in FPP
-  const origin = new THREE.Vector3(
-    state.playerPos.x,
-    state.playerPos.y - 0.14,
-    state.playerPos.z - 0.14
-  );
+  // Ball2 turns its head/camera smoothly toward the joystick direction!
+  // Max ±73 deg yaw (left/right walls), ±64 deg pitch (ceiling/floor)
+  const targetYaw = -state.joyX * 1.28;
+  const targetPitch = -state.joyY * 1.12;
+  const turnLerp = 1 - Math.exp(-8.5 * dt);
+  state.lookYaw = THREE.MathUtils.lerp(state.lookYaw, targetYaw, turnLerp);
+  state.lookPitch = THREE.MathUtils.lerp(state.lookPitch, targetPitch, turnLerp);
+}
 
-  // Aim direction controlled by left joystick (sweeps across left wall, right wall, floor & ceiling!)
-  const dir = new THREE.Vector3(
-    state.joyX * 1.65,
-    -state.joyY * 1.55,
-    -1.0
-  ).normalize();
+function updateScannerBeam(dt) {
+  const diff = DIFFICULTIES[state.difficulty];
+
+  const lookEuler = new THREE.Euler(state.lookPitch, state.lookYaw, 0, 'YXZ');
+
+  // Beam origin slightly below Int-Ball2's optical sensor in Ball2's local frame
+  const origin = new THREE.Vector3(0, -0.14, -0.12)
+    .applyEuler(lookEuler)
+    .add(state.playerPos);
+
+  // Beam points straight along where Int-Ball2 is looking!
+  const dir = new THREE.Vector3(0, 0, -1).applyEuler(lookEuler).normalize();
 
   // Compute intersection with cabin walls/floor/ceiling/airlock
   let bestT = 7.2;
@@ -1253,8 +1262,8 @@ function updateScannerBeam(dt) {
     const dist = toT.length();
     if (dist > 6.4 || dist < 0.15) continue;
 
-    // Only scan targets in front of or alongside Ball2
-    if (target.pos.z > state.playerPos.z + 0.35) continue;
+    // Allow scanning targets ahead or right beside Ball2 when looking sideways
+    if (target.pos.z > state.playerPos.z + 0.85) continue;
 
     const toDir = toT.clone().divideScalar(dist);
     const angle = Math.acos(THREE.MathUtils.clamp(dir.dot(toDir), -1, 1));
@@ -1408,6 +1417,8 @@ function resetGameState() {
   state.elapsed = 0;
   state.playerPos.set(0, 1.15, START_Z);
   state.playerVel.set(0, 0, 0);
+  state.lookYaw = 0;
+  state.lookPitch = 0;
   state.shake = 0;
   state.bumpCooldown = 0;
   state.scannedCount = 0;
@@ -1800,7 +1811,10 @@ function animate(now) {
     state.airlockRing.rotation.z += dt * 1.4;
   }
 
-  // Fixed First-Person Camera facing straight down the hallway (-Z)
+  // Update Ball2's look orientation from left joystick (smoothly faces joystick direction!)
+  updateLookOrientation(dt);
+
+  // First-Person Camera positioned at Int-Ball2, turning toward joystick look direction
   let shakeX = 0;
   let shakeY = 0;
   if (state.shake > 0.002) {
@@ -1816,16 +1830,15 @@ function animate(now) {
     state.playerPos.y + shakeY,
     state.playerPos.z
   );
-  // Fixed perspective straight down the hallway!
-  camera.lookAt(
-    state.playerPos.x + shakeX * 0.5,
-    state.playerPos.y + shakeY * 0.5,
-    state.playerPos.z - 12.0
+  camera.rotation.set(
+    state.lookPitch + shakeY * 0.45,
+    state.lookYaw + shakeX * 0.45,
+    0
   );
 
   playerHeadLight.position.copy(state.playerPos);
 
-  // Always update yellow scanner beam visuals (active in playing & preview in menu)
+  // Always update yellow scanner beam visuals (aligned with Ball2's gaze)
   updateScannerBeam(dt);
 
   renderer.render(scene, camera);

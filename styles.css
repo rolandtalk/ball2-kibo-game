@@ -1064,4 +1064,33 @@ html, body {
   .touch-hint-pill {
     display: none;
   }
+  .topbar {
+    top: 6px;
+    left: 6px;
+    right: 6px;
+    gap: 6px;
+  }
+  .mission-hud {
+    width: 100%;
+    justify-content: space-between;
+    gap: 5px;
+    padding: 5px 8px;
+  }
+  .hud-stat {
+    min-width: 0;
+  }
+  .hud-val {
+    font-size: 13px;
+  }
+  .hud-val.big-count {
+    font-size: 19px;
+  }
+  .t-dot {
+    min-width: 12px;
+    height: 13px;
+    font-size: 8.5px;
+  }
+  .corridor-track-wrap {
+    top: 108px;
+  }
 }

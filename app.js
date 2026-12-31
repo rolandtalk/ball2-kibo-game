@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b6';
-import { sound } from './audio.js?v=20261231b6';
+import { initI18n, t } from './i18n.js?v=20261231b7';
+import { sound } from './audio.js?v=20261231b7';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -647,16 +647,18 @@ function buildTargets() {
 }
 
 // ============================================================
-// BUILD SURFACE-CONFORMING YELLOW SCANNER BEAM
-// Dynamically raycasts perimeter rays onto walls, floor, ceiling,
-// airlock & KOZ obstacles so the scan scope bends across corners!
+// BUILD SURFACE-CONFORMING YELLOW SCANNER BEAM & PROJECTED FOOTPRINT
+// Uses strong projector parallax offset + multi-ring raycast mesh
+// so the scan scope visibly bends & folds 90° across walls, floor,
+// ceiling, and KOZ obstacle boxes from the player's viewpoint!
 // ============================================================
 const BEAM_SEG = 64;
+const FOOTPRINT_RINGS = 5; // radial subdivisions so the filled footprint bends sharply around 90° corners
 
 function buildYellowScanBeam() {
   const beamGroup = new THREE.Group();
 
-  // Dynamic outer volumetric yellow cone (vertex 0 = apex, 1..BEAM_SEG = wall/floor/ceiling hit rim)
+  // 1. Dynamic outer volumetric yellow cone (vertex 0 = projector apex, 1..BEAM_SEG = wall/floor/ceiling rim)
   const coneIndices = [];
   for (let i = 0; i < BEAM_SEG; i++) {
     const next = (i + 1) % BEAM_SEG;
@@ -664,14 +666,13 @@ function buildYellowScanBeam() {
   }
 
   const outerGeo = new THREE.BufferGeometry();
-  const outerPos = new Float32Array((BEAM_SEG + 1) * 3);
-  outerGeo.setAttribute('position', new THREE.BufferAttribute(outerPos, 3));
+  outerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((BEAM_SEG + 1) * 3), 3));
   outerGeo.setIndex(coneIndices);
 
   const outerMat = new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     transparent: true,
-    opacity: 0.20,
+    opacity: 0.14,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -680,16 +681,15 @@ function buildYellowScanBeam() {
   beamOuter.frustumCulled = false;
   beamGroup.add(beamOuter);
 
-  // Dynamic inner brighter yellow core cone
+  // 2. Dynamic inner volumetric yellow core cone
   const innerGeo = new THREE.BufferGeometry();
-  const innerPos = new Float32Array((BEAM_SEG + 1) * 3);
-  innerGeo.setAttribute('position', new THREE.BufferAttribute(innerPos, 3));
+  innerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((BEAM_SEG + 1) * 3), 3));
   innerGeo.setIndex(coneIndices);
 
   const innerMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
-    opacity: 0.28,
+    opacity: 0.22,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -698,26 +698,56 @@ function buildYellowScanBeam() {
   beamInner.frustumCulled = false;
   beamGroup.add(beamInner);
 
-  // Dynamic surface-hugging yellow scan-scope perimeter ribbon (folds cleanly over wall/floor/ceiling corners!)
+  // 3. Multi-ring surface-hugging projected yellow light pool (vertex-colored by surface incidence!)
+  // Layout: vertex 0 = center hit, then r=0..FOOTPRINT_RINGS-1 rings of BEAM_SEG vertices
+  const fpVertCount = 1 + FOOTPRINT_RINGS * BEAM_SEG;
+  const fpIndices = [];
+  // Center fan to ring 0
+  for (let i = 0; i < BEAM_SEG; i++) {
+    const next = (i + 1) % BEAM_SEG;
+    fpIndices.push(0, 1 + i, 1 + next);
+  }
+  // Quads between consecutive rings
+  for (let r = 0; r < FOOTPRINT_RINGS - 1; r++) {
+    const baseA = 1 + r * BEAM_SEG;
+    const baseB = 1 + (r + 1) * BEAM_SEG;
+    for (let i = 0; i < BEAM_SEG; i++) {
+      const next = (i + 1) % BEAM_SEG;
+      fpIndices.push(baseA + i, baseB + i, baseB + next, baseA + i, baseB + next, baseA + next);
+    }
+  }
+  const fpGeo = new THREE.BufferGeometry();
+  fpGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(fpVertCount * 3), 3));
+  fpGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(fpVertCount * 3), 3));
+  fpGeo.setIndex(fpIndices);
+
+  const fpMat = new THREE.MeshBasicMaterial({
+    vertexColors: true,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beamFootprint = new THREE.Mesh(fpGeo, fpMat);
+  beamFootprint.frustumCulled = false;
+  beamGroup.add(beamFootprint);
+
+  // 4. Crisp outer surface-hugging perimeter ribbon (thin & sharp so corner kinks read clearly!)
   const ringIndices = [];
   for (let i = 0; i < BEAM_SEG; i++) {
     const next = (i + 1) % BEAM_SEG;
-    const i0 = i * 2;
-    const i1 = i * 2 + 1;
-    const n0 = next * 2;
-    const n1 = next * 2 + 1;
+    const i0 = i * 2, i1 = i * 2 + 1, n0 = next * 2, n1 = next * 2 + 1;
     ringIndices.push(i0, i1, n1, i0, n1, n0);
   }
-
   const ringGeo = new THREE.BufferGeometry();
-  const ringPos = new Float32Array(BEAM_SEG * 2 * 3);
-  ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+  ringGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BEAM_SEG * 2 * 3), 3));
   ringGeo.setIndex(ringIndices);
 
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xfde047,
     transparent: true,
-    opacity: 0.92,
+    opacity: 0.94,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -725,13 +755,41 @@ function buildYellowScanBeam() {
   beamRing.frustumCulled = false;
   beamGroup.add(beamRing);
 
-  // Center bullseye reticle dot flush on the surface
+  // 5. Inner contour ring + 4 surface-conforming crosshair spokes (makes 90° wall/floor/ceiling bends unmistakable!)
+  const midRingGeo = new THREE.BufferGeometry();
+  midRingGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(BEAM_SEG * 2 * 3), 3));
+  midRingGeo.setIndex(ringIndices);
+  const beamMidRing = new THREE.Mesh(
+    midRingGeo,
+    new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.58,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  beamMidRing.frustumCulled = false;
+  beamGroup.add(beamMidRing);
+
+  // 4 crosshair lines sampled along the surface from center to outer rim
+  const spokeLineGeo = new THREE.BufferGeometry();
+  // 4 spokes * FOOTPRINT_RINGS segments * 2 endpoints * 3 floats
+  spokeLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4 * FOOTPRINT_RINGS * 2 * 3), 3));
+  const beamSpokes = new THREE.LineSegments(
+    spokeLineGeo,
+    new THREE.LineBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.72, depthWrite: false })
+  );
+  beamSpokes.frustumCulled = false;
+  beamGroup.add(beamSpokes);
+
+  // 6. Center bullseye reticle dot flush on the hit surface
   const centerDot = new THREE.Mesh(
-    new THREE.RingGeometry(0.024, 0.046, 20),
+    new THREE.RingGeometry(0.022, 0.042, 20),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.9,
+      opacity: 0.92,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -743,7 +801,10 @@ function buildYellowScanBeam() {
   state.beamGroup = beamGroup;
   state.beamOuter = beamOuter;
   state.beamInner = beamInner;
+  state.beamFootprint = beamFootprint;
   state.beamRing = beamRing;
+  state.beamMidRing = beamMidRing;
+  state.beamSpokes = beamSpokes;
   state.beamReticle = centerDot;
 }
 
@@ -1600,41 +1661,83 @@ function updateScannerBeam(dt) {
 
   const lookEuler = new THREE.Euler(state.lookPitch, state.lookYaw, 0, 'YXZ');
 
-  // Beam origin slightly below Int-Ball2's optical sensor in Ball2's local frame
-  const origin = new THREE.Vector3(0, -0.14, -0.12)
+  // 1. Cast center gaze ray from camera eye so aiming stays 100% centered on what Ball2 looks at
+  const gazeDir = new THREE.Vector3(0, 0, -1).applyEuler(lookEuler).normalize();
+  const maxRange = 7.4;
+  raycastCabinSurface(state.playerPos, gazeDir, maxRange, _centerPos, _centerNorm);
+
+  // 2. Projector origin has strong physical parallax offset (below & slightly right of eyes,
+  //    like an underslung scanner pod) so the projected scan scope VISIBLY bends, stretches,
+  //    and folds 90° across wall/floor/ceiling corners from the camera's perspective!
+  const origin = new THREE.Vector3(0.24, -0.44, -0.04)
     .applyEuler(lookEuler)
     .add(state.playerPos);
+  origin.x = THREE.MathUtils.clamp(origin.x, -CABIN_HALF_W + 0.08, CABIN_HALF_W - 0.08);
+  origin.y = THREE.MathUtils.clamp(origin.y, 0.08, CABIN_HEIGHT - 0.08);
+  origin.z = THREE.MathUtils.clamp(origin.z, AIRLOCK_Z + 0.2, -0.2);
 
-  // Beam center axis points straight along where Int-Ball2 is looking!
-  const dir = new THREE.Vector3(0, 0, -1).applyEuler(lookEuler).normalize();
+  // Aim projector axis from offset projector origin directly onto _centerPos!
+  const dir = _centerPos.clone().sub(origin);
+  const centerDist = dir.length();
+  if (centerDist > 0.05) dir.divideScalar(centerDist);
+  else dir.copy(gazeDir);
 
-  // Build orthonormal tangent frame (right, up) perpendicular to beam dir
+  // Build orthonormal tangent frame (right, up) perpendicular to projector dir
   _beamRight.crossVectors(dir, _worldUp);
   if (_beamRight.lengthSq() < 1e-4) _beamRight.set(1, 0, 0);
   else _beamRight.normalize();
   _beamUp.crossVectors(_beamRight, dir).normalize();
 
-  const maxRange = 7.2;
-  raycastCabinSurface(origin, dir, maxRange, _centerPos, _centerNorm);
-
-  // Cone half-angles for outer rim, inner ring rim, and inner bright core cone
-  const outerAngle = diff.scanConeAngle * 0.72;
-  const ringInnerAngle = outerAngle * 0.85;
-  const coreAngle = outerAngle * 0.44;
+  // Cone half-angles for outer rim, crisp ring band, mid contour ring, and inner core
+  const outerAngle = diff.scanConeAngle * 0.88;
+  const ringInnerAngle = outerAngle * 0.92;
+  const midOutAngle = outerAngle * 0.52;
+  const midInAngle = outerAngle * 0.48;
+  const coreAngle = outerAngle * 0.40;
 
   const cosOut = Math.cos(outerAngle), sinOut = Math.sin(outerAngle);
   const cosIn  = Math.cos(ringInnerAngle), sinIn = Math.sin(ringInnerAngle);
+  const cosMidOut = Math.cos(midOutAngle), sinMidOut = Math.sin(midOutAngle);
+  const cosMidIn  = Math.cos(midInAngle),  sinMidIn  = Math.sin(midInAngle);
   const cosCore = Math.cos(coreAngle), sinCore = Math.sin(coreAngle);
 
-  const outerArr = state.beamOuter.geometry.attributes.position.array;
-  const innerArr = state.beamInner.geometry.attributes.position.array;
-  const ringArr  = state.beamRing.geometry.attributes.position.array;
+  const outerArr   = state.beamOuter.geometry.attributes.position.array;
+  const innerArr   = state.beamInner.geometry.attributes.position.array;
+  const ringArr    = state.beamRing.geometry.attributes.position.array;
+  const midRingArr = state.beamMidRing.geometry.attributes.position.array;
+  const fpPosArr   = state.beamFootprint.geometry.attributes.position.array;
+  const fpColArr   = state.beamFootprint.geometry.attributes.color.array;
+  const spokeArr   = state.beamSpokes.geometry.attributes.position.array;
+
+  // Helper to compute surface-aware yellow tint (makes 90° wall vs floor vs ceiling creases pop!)
+  const setFootprintColor = (arr, idx3, norm, ray, falloff) => {
+    const ndl = Math.max(0.18, -(norm.x * ray.x + norm.y * ray.y + norm.z * ray.z));
+    // Distinct warm shift between vertical walls (gold) and floor/ceiling (bright lemon-amber)
+    const isHoriz = Math.abs(norm.y) > 0.5;
+    const shade = (0.45 + 0.55 * ndl) * falloff;
+    arr[idx3]     = (isHoriz ? 1.00 : 0.98) * shade;
+    arr[idx3 + 1] = (isHoriz ? 0.94 : 0.78) * shade;
+    arr[idx3 + 2] = (isHoriz ? 0.36 : 0.14) * shade;
+  };
 
   // Apex vertex 0 for both cones
   outerArr[0] = origin.x; outerArr[1] = origin.y; outerArr[2] = origin.z;
   innerArr[0] = origin.x; innerArr[1] = origin.y; innerArr[2] = origin.z;
 
-  // Raycast every perimeter ray onto walls, floor, ceiling, airlock & obstacle boxes!
+  // Footprint center vertex 0
+  fpPosArr[0] = _centerPos.x; fpPosArr[1] = _centerPos.y; fpPosArr[2] = _centerPos.z;
+  setFootprintColor(fpColArr, 0, _centerNorm, dir, 1.0);
+
+  // Precompute ring angular cosines/sines for the 5 footprint radial rings
+  const ringCos = [];
+  const ringSin = [];
+  for (let r = 0; r < FOOTPRINT_RINGS; r++) {
+    const a = outerAngle * ((r + 1) / FOOTPRINT_RINGS);
+    ringCos.push(Math.cos(a));
+    ringSin.push(Math.sin(a));
+  }
+
+  // Raycast perimeter + multi-ring surface footprint onto walls, floor, ceiling, airlock & KOZ boxes!
   for (let i = 0; i < BEAM_SEG; i++) {
     const c = BEAM_COS[i];
     const s = BEAM_SIN[i];
@@ -1642,29 +1745,71 @@ function updateScannerBeam(dt) {
     const ty = _beamRight.y * c + _beamUp.y * s;
     const tz = _beamRight.z * c + _beamUp.z * s;
 
-    // 1. Outer perimeter ray -> shapes both outer cone rim AND outer edge of yellow ring
-    _rayDir.set(dir.x * cosOut + tx * sinOut, dir.y * cosOut + ty * sinOut, dir.z * cosOut + tz * sinOut).normalize();
-    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
-    const vIdx = (i + 1) * 3;
-    outerArr[vIdx] = _hitPos.x; outerArr[vIdx + 1] = _hitPos.y; outerArr[vIdx + 2] = _hitPos.z;
-    const rOutIdx = (i * 2 + 1) * 3;
-    ringArr[rOutIdx] = _hitPos.x; ringArr[rOutIdx + 1] = _hitPos.y; ringArr[rOutIdx + 2] = _hitPos.z;
+    // Multi-ring footprint rays (r = 0..FOOTPRINT_RINGS-1; last ring IS outerAngle!)
+    for (let r = 0; r < FOOTPRINT_RINGS; r++) {
+      const cr = ringCos[r];
+      const sr = ringSin[r];
+      _rayDir.set(dir.x * cr + tx * sr, dir.y * cr + ty * sr, dir.z * cr + tz * sr).normalize();
+      raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
 
-    // 2. Inner ring edge ray -> shapes inner edge of yellow ring cleanly around 90° corners
+      const fpIdx = (1 + r * BEAM_SEG + i) * 3;
+      fpPosArr[fpIdx] = _hitPos.x; fpPosArr[fpIdx + 1] = _hitPos.y; fpPosArr[fpIdx + 2] = _hitPos.z;
+      const falloff = 1.0 - (r / FOOTPRINT_RINGS) * 0.45;
+      setFootprintColor(fpColArr, fpIdx, _hitNorm, _rayDir, falloff);
+
+      // Reuse outermost ring hit for both outer cone rim AND outer edge of yellow ring!
+      if (r === FOOTPRINT_RINGS - 1) {
+        const vIdx = (i + 1) * 3;
+        outerArr[vIdx] = _hitPos.x; outerArr[vIdx + 1] = _hitPos.y; outerArr[vIdx + 2] = _hitPos.z;
+        const rOutIdx = (i * 2 + 1) * 3;
+        ringArr[rOutIdx] = _hitPos.x; ringArr[rOutIdx + 1] = _hitPos.y; ringArr[rOutIdx + 2] = _hitPos.z;
+      }
+    }
+
+    // Crisp inner edge of outer perimeter ring
     _rayDir.set(dir.x * cosIn + tx * sinIn, dir.y * cosIn + ty * sinIn, dir.z * cosIn + tz * sinIn).normalize();
     raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
     const rInIdx = (i * 2) * 3;
     ringArr[rInIdx] = _hitPos.x; ringArr[rInIdx + 1] = _hitPos.y; ringArr[rInIdx + 2] = _hitPos.z;
 
-    // 3. Inner bright core cone ray
+    // Mid contour ring (outer & inner edges — clearly bends across corners inside the scope!)
+    _rayDir.set(dir.x * cosMidOut + tx * sinMidOut, dir.y * cosMidOut + ty * sinMidOut, dir.z * cosMidOut + tz * sinMidOut).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    midRingArr[rInIdx + 3] = _hitPos.x; midRingArr[rInIdx + 4] = _hitPos.y; midRingArr[rInIdx + 5] = _hitPos.z;
+
+    _rayDir.set(dir.x * cosMidIn + tx * sinMidIn, dir.y * cosMidIn + ty * sinMidIn, dir.z * cosMidIn + tz * sinMidIn).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    midRingArr[rInIdx] = _hitPos.x; midRingArr[rInIdx + 1] = _hitPos.y; midRingArr[rInIdx + 2] = _hitPos.z;
+
+    // Inner bright core cone ray
     _rayDir.set(dir.x * cosCore + tx * sinCore, dir.y * cosCore + ty * sinCore, dir.z * cosCore + tz * sinCore).normalize();
     raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    const vIdx = (i + 1) * 3;
     innerArr[vIdx] = _hitPos.x; innerArr[vIdx + 1] = _hitPos.y; innerArr[vIdx + 2] = _hitPos.z;
+  }
+
+  // Populate 4 surface-conforming crosshair spokes (at 0°, 90°, 180°, 270°) from footprint vertices!
+  const spokeDirs = [0, BEAM_SEG >> 2, BEAM_SEG >> 1, (BEAM_SEG * 3) >> 2];
+  let spPtr = 0;
+  for (let sIdx = 0; sIdx < 4; sIdx++) {
+    const segI = spokeDirs[sIdx];
+    let prevX = fpPosArr[0], prevY = fpPosArr[1], prevZ = fpPosArr[2];
+    for (let r = 0; r < FOOTPRINT_RINGS; r++) {
+      const fpIdx = (1 + r * BEAM_SEG + segI) * 3;
+      const nx = fpPosArr[fpIdx], ny = fpPosArr[fpIdx + 1], nz = fpPosArr[fpIdx + 2];
+      spokeArr[spPtr++] = prevX; spokeArr[spPtr++] = prevY; spokeArr[spPtr++] = prevZ;
+      spokeArr[spPtr++] = nx;    spokeArr[spPtr++] = ny;    spokeArr[spPtr++] = nz;
+      prevX = nx; prevY = ny; prevZ = nz;
+    }
   }
 
   state.beamOuter.geometry.attributes.position.needsUpdate = true;
   state.beamInner.geometry.attributes.position.needsUpdate = true;
+  state.beamFootprint.geometry.attributes.position.needsUpdate = true;
+  state.beamFootprint.geometry.attributes.color.needsUpdate = true;
   state.beamRing.geometry.attributes.position.needsUpdate = true;
+  state.beamMidRing.geometry.attributes.position.needsUpdate = true;
+  state.beamSpokes.geometry.attributes.position.needsUpdate = true;
 
   // Position center bullseye flush on hit surface (lookAt avoids antiparallel normal edge case)
   state.beamReticle.position.copy(_centerPos);
@@ -1687,7 +1832,7 @@ function updateScannerBeam(dt) {
 
     if (target.scanned || state.phase !== 'playing') continue;
 
-    const toT = target.pos.clone().sub(origin);
+    const toT = target.pos.clone().sub(state.playerPos);
     const dist = toT.length();
     if (dist > 6.4 || dist < 0.15) continue;
 
@@ -1695,13 +1840,13 @@ function updateScannerBeam(dt) {
     if (target.pos.z > state.playerPos.z + 0.85) continue;
 
     const toDir = toT.clone().divideScalar(dist);
-    const angle = Math.acos(THREE.MathUtils.clamp(dir.dot(toDir), -1, 1));
+    const angle = Math.acos(THREE.MathUtils.clamp(gazeDir.dot(toDir), -1, 1));
 
     if (angle < bestAngle) {
       // Verify no KOZ obstacle blocks line-of-sight to this target
       let blocked = false;
       for (const ob of state.obstacles) {
-        const tOb = rayIntersectsBox(origin, toDir, ob.group.position, ob.halfX, ob.halfY, ob.halfZ, dist - 0.1);
+        const tOb = rayIntersectsBox(state.playerPos, toDir, ob.group.position, ob.halfX, ob.halfY, ob.halfZ, dist - 0.1);
         if (tOb !== null) {
           blocked = true;
           break;

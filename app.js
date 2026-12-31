@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b13';
-import { sound } from './audio.js?v=20261231b13';
+import { initI18n, t } from './i18n.js?v=20261231b14';
+import { sound } from './audio.js?v=20261231b14';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -1804,10 +1804,7 @@ function updateScannerBeam(dt) {
 
   // Check if the yellow scan scope hits any unscanned target (effective ONLY within 2 wall tiles!)
   let lockedTarget = null;
-  let farTarget = null;
-  let farDist = 0;
   let bestAngle = diff.scanConeAngle;
-  let bestFarAngle = diff.scanConeAngle;
 
   for (const target of state.targets) {
     // Animate beacon pulse
@@ -1821,17 +1818,16 @@ function updateScannerBeam(dt) {
 
     const toT = target.pos.clone().sub(state.playerPos);
     const dist = toT.length();
-    if (dist > 6.8 || dist < 0.15) continue;
+    const dz = Math.abs(target.pos.z - state.playerPos.z);
+    if (dz > MAX_SCAN_TILES_Z || dist > MAX_SCAN_DIST_3D || dist < 0.15) continue;
 
     // Allow scanning targets ahead or right beside Ball2 when looking sideways
     if (target.pos.z > state.playerPos.z + 0.85) continue;
 
     const toDir = toT.clone().divideScalar(dist);
     const angle = Math.acos(THREE.MathUtils.clamp(gazeDir.dot(toDir), -1, 1));
-    const dz = Math.abs(target.pos.z - state.playerPos.z);
-    const withinTwoTiles = dz <= MAX_SCAN_TILES_Z && dist <= MAX_SCAN_DIST_3D;
 
-    if (angle < diff.scanConeAngle) {
+    if (angle < bestAngle) {
       // Verify no KOZ obstacle blocks line-of-sight to this target
       let blocked = false;
       for (const ob of state.obstacles) {
@@ -1842,14 +1838,8 @@ function updateScannerBeam(dt) {
         }
       }
       if (!blocked) {
-        if (withinTwoTiles && angle < bestAngle) {
-          bestAngle = angle;
-          lockedTarget = target;
-        } else if (!withinTwoTiles && angle < bestFarAngle) {
-          bestFarAngle = angle;
-          farTarget = target;
-          farDist = dist;
-        }
+        bestAngle = angle;
+        lockedTarget = target;
       }
     }
   }
@@ -1875,7 +1865,6 @@ function updateScannerBeam(dt) {
 
     sound.updateScanHum(true, lockedTarget.scanProgress);
 
-    scanHud.classList.remove('out-of-range');
     scanHud.classList.add('active');
     scanLabel.textContent = `${t('scanLock')} #${lockedTarget.def.id} ${lockedTarget.def.name} (${Math.round(lockedTarget.scanProgress * 100)}%)`;
     scanFill.style.width = `${Math.round(lockedTarget.scanProgress * 100)}%`;
@@ -1890,14 +1879,7 @@ function updateScannerBeam(dt) {
     state.beamRing.material.opacity = 0.28 * ringDistFade;
     beamSpotLight.intensity = 0.58 * ringDistFade;
     sound.updateScanHum(false, 0);
-
-    if (farTarget && state.phase === 'playing') {
-      scanHud.classList.add('active', 'out-of-range');
-      scanLabel.textContent = t('scanTooFar')(farTarget.def.id, farDist.toFixed(1));
-      scanFill.style.width = '0%';
-    } else {
-      scanHud.classList.remove('active', 'out-of-range');
-    }
+    scanHud.classList.remove('active');
 
     // Gently decay partial progress on non-locked targets
     for (const target of state.targets) {

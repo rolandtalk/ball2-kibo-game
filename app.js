@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b8';
-import { sound } from './audio.js?v=20261231b8';
+import { initI18n, t } from './i18n.js?v=20261231b9';
+import { sound } from './audio.js?v=20261231b9';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -733,7 +733,7 @@ function buildYellowScanBeam() {
   beamFootprint.frustumCulled = false;
   beamGroup.add(beamFootprint);
 
-  // 4. Single narrow surface-hugging perimeter ranger ring (outer wide ring removed!)
+  // 4. Compact 30% projected surface-hugging ring (large outer ring & spokes removed)
   const ringIndices = [];
   for (let i = 0; i < BEAM_SEG; i++) {
     const next = (i + 1) % BEAM_SEG;
@@ -747,7 +747,7 @@ function buildYellowScanBeam() {
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xfde047,
     transparent: true,
-    opacity: 0.42,
+    opacity: 0.30,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -755,23 +755,13 @@ function buildYellowScanBeam() {
   beamRing.frustumCulled = false;
   beamGroup.add(beamRing);
 
-  // 5. 4 subtle surface-conforming crosshair spokes inside the narrow ranger
-  const spokeLineGeo = new THREE.BufferGeometry();
-  spokeLineGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(4 * FOOTPRINT_RINGS * 2 * 3), 3));
-  const beamSpokes = new THREE.LineSegments(
-    spokeLineGeo,
-    new THREE.LineBasicMaterial({ color: 0xfef9c3, transparent: true, opacity: 0.22, depthWrite: false })
-  );
-  beamSpokes.frustumCulled = false;
-  beamGroup.add(beamSpokes);
-
-  // 6. Center bullseye reticle dot flush on the hit surface
+  // 5. Subtle center bullseye dot flush on the hit surface
   const centerDot = new THREE.Mesh(
-    new THREE.RingGeometry(0.018, 0.034, 20),
+    new THREE.RingGeometry(0.015, 0.028, 20),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.55,
+      opacity: 0.45,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -785,7 +775,6 @@ function buildYellowScanBeam() {
   state.beamInner = beamInner;
   state.beamFootprint = beamFootprint;
   state.beamRing = beamRing;
-  state.beamSpokes = beamSpokes;
   state.beamReticle = centerDot;
 }
 
@@ -1669,21 +1658,21 @@ function updateScannerBeam(dt) {
   else _beamRight.normalize();
   _beamUp.crossVectors(_beamRight, dir).normalize();
 
-  // Single narrow ranger scope (outer wide ranger removed!)
+  // Narrow volumetric beam + compact 30%-sized projected ring
   const outerAngle = diff.scanConeAngle * 0.46;
-  const ringInnerAngle = outerAngle * 0.91;
-  const coreAngle = outerAngle * 0.52;
+  const ringOutAngle = outerAngle * 0.30;
+  const ringInAngle  = ringOutAngle * 0.84;
+  const coreAngle    = outerAngle * 0.48;
 
-  const cosOut = Math.cos(outerAngle), sinOut = Math.sin(outerAngle);
-  const cosIn  = Math.cos(ringInnerAngle), sinIn = Math.sin(ringInnerAngle);
-  const cosCore = Math.cos(coreAngle), sinCore = Math.sin(coreAngle);
+  const cosRingOut = Math.cos(ringOutAngle), sinRingOut = Math.sin(ringOutAngle);
+  const cosRingIn  = Math.cos(ringInAngle),  sinRingIn  = Math.sin(ringInAngle);
+  const cosCore    = Math.cos(coreAngle),    sinCore    = Math.sin(coreAngle);
 
-  const outerArr   = state.beamOuter.geometry.attributes.position.array;
-  const innerArr   = state.beamInner.geometry.attributes.position.array;
-  const ringArr    = state.beamRing.geometry.attributes.position.array;
-  const fpPosArr   = state.beamFootprint.geometry.attributes.position.array;
-  const fpColArr   = state.beamFootprint.geometry.attributes.color.array;
-  const spokeArr   = state.beamSpokes.geometry.attributes.position.array;
+  const outerArr = state.beamOuter.geometry.attributes.position.array;
+  const innerArr = state.beamInner.geometry.attributes.position.array;
+  const ringArr  = state.beamRing.geometry.attributes.position.array;
+  const fpPosArr = state.beamFootprint.geometry.attributes.position.array;
+  const fpColArr = state.beamFootprint.geometry.attributes.color.array;
 
   // Helper to compute surface-aware yellow tint (makes 90° wall vs floor vs ceiling creases pop!)
   const setFootprintColor = (arr, idx3, norm, ray, falloff) => {
@@ -1733,19 +1722,22 @@ function updateScannerBeam(dt) {
       const falloff = 1.0 - (r / FOOTPRINT_RINGS) * 0.45;
       setFootprintColor(fpColArr, fpIdx, _hitNorm, _rayDir, falloff);
 
-      // Reuse outermost ring hit for both outer cone rim AND outer edge of yellow ring!
+      // Reuse outermost ring hit for outer volumetric cone rim
       if (r === FOOTPRINT_RINGS - 1) {
         const vIdx = (i + 1) * 3;
         outerArr[vIdx] = _hitPos.x; outerArr[vIdx + 1] = _hitPos.y; outerArr[vIdx + 2] = _hitPos.z;
-        const rOutIdx = (i * 2 + 1) * 3;
-        ringArr[rOutIdx] = _hitPos.x; ringArr[rOutIdx + 1] = _hitPos.y; ringArr[rOutIdx + 2] = _hitPos.z;
       }
     }
 
-    // Crisp inner edge of single narrow perimeter ranger ring
-    _rayDir.set(dir.x * cosIn + tx * sinIn, dir.y * cosIn + ty * sinIn, dir.z * cosIn + tz * sinIn).normalize();
-    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    // Compact 30% projected ring (outer & inner edges) hugging walls/floor/ceiling
     const rInIdx = (i * 2) * 3;
+    const rOutIdx = (i * 2 + 1) * 3;
+    _rayDir.set(dir.x * cosRingOut + tx * sinRingOut, dir.y * cosRingOut + ty * sinRingOut, dir.z * cosRingOut + tz * sinRingOut).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    ringArr[rOutIdx] = _hitPos.x; ringArr[rOutIdx + 1] = _hitPos.y; ringArr[rOutIdx + 2] = _hitPos.z;
+
+    _rayDir.set(dir.x * cosRingIn + tx * sinRingIn, dir.y * cosRingIn + ty * sinRingIn, dir.z * cosRingIn + tz * sinRingIn).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
     ringArr[rInIdx] = _hitPos.x; ringArr[rInIdx + 1] = _hitPos.y; ringArr[rInIdx + 2] = _hitPos.z;
 
     // Inner subtle core cone ray
@@ -1755,27 +1747,11 @@ function updateScannerBeam(dt) {
     innerArr[vIdx] = _hitPos.x; innerArr[vIdx + 1] = _hitPos.y; innerArr[vIdx + 2] = _hitPos.z;
   }
 
-  // Populate 4 surface-conforming crosshair spokes (at 0°, 90°, 180°, 270°) from footprint vertices!
-  const spokeDirs = [0, BEAM_SEG >> 2, BEAM_SEG >> 1, (BEAM_SEG * 3) >> 2];
-  let spPtr = 0;
-  for (let sIdx = 0; sIdx < 4; sIdx++) {
-    const segI = spokeDirs[sIdx];
-    let prevX = fpPosArr[0], prevY = fpPosArr[1], prevZ = fpPosArr[2];
-    for (let r = 0; r < FOOTPRINT_RINGS; r++) {
-      const fpIdx = (1 + r * BEAM_SEG + segI) * 3;
-      const nx = fpPosArr[fpIdx], ny = fpPosArr[fpIdx + 1], nz = fpPosArr[fpIdx + 2];
-      spokeArr[spPtr++] = prevX; spokeArr[spPtr++] = prevY; spokeArr[spPtr++] = prevZ;
-      spokeArr[spPtr++] = nx;    spokeArr[spPtr++] = ny;    spokeArr[spPtr++] = nz;
-      prevX = nx; prevY = ny; prevZ = nz;
-    }
-  }
-
   state.beamOuter.geometry.attributes.position.needsUpdate = true;
   state.beamInner.geometry.attributes.position.needsUpdate = true;
   state.beamFootprint.geometry.attributes.position.needsUpdate = true;
   state.beamFootprint.geometry.attributes.color.needsUpdate = true;
   state.beamRing.geometry.attributes.position.needsUpdate = true;
-  state.beamSpokes.geometry.attributes.position.needsUpdate = true;
 
   // Position center bullseye flush on hit surface (lookAt avoids antiparallel normal edge case)
   state.beamReticle.position.copy(_centerPos);
@@ -1835,12 +1811,12 @@ function updateScannerBeam(dt) {
     const s = 0.4 + lockedTarget.scanProgress * 0.9;
     lockedTarget.progRing.scale.set(s, s, 1);
 
-    // Gently brighten 30%-strength beam & narrow ranger on active lock
+    // Gently brighten 30%-strength beam & compact projected ring on active lock
     state.beamOuter.material.opacity = 0.10;
     state.beamInner.material.opacity = 0.14;
     state.beamFootprint.material.opacity = 0.16;
     state.beamRing.material.color.setHex(0xfef9c3);
-    state.beamRing.material.opacity = 0.68;
+    state.beamRing.material.opacity = 0.48;
     beamSpotLight.intensity = 1.1;
 
     sound.updateScanHum(true, lockedTarget.scanProgress);
@@ -1857,7 +1833,7 @@ function updateScannerBeam(dt) {
     state.beamInner.material.opacity = 0.065;
     state.beamFootprint.material.opacity = 0.10;
     state.beamRing.material.color.setHex(0xfde047);
-    state.beamRing.material.opacity = 0.42;
+    state.beamRing.material.opacity = 0.30;
     beamSpotLight.intensity = 0.60;
     sound.updateScanHum(false, 0);
     scanHud.classList.remove('active');

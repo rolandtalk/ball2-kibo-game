@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b5';
-import { sound } from './audio.js?v=20261231b5';
+import { initI18n, t } from './i18n.js?v=20261231b6';
+import { sound } from './audio.js?v=20261231b6';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -647,67 +647,87 @@ function buildTargets() {
 }
 
 // ============================================================
-// BUILD YELLOW SCANNER BEAM (matching Kibo 3D Demo)
+// BUILD SURFACE-CONFORMING YELLOW SCANNER BEAM
+// Dynamically raycasts perimeter rays onto walls, floor, ceiling,
+// airlock & KOZ obstacles so the scan scope bends across corners!
 // ============================================================
+const BEAM_SEG = 64;
+
 function buildYellowScanBeam() {
   const beamGroup = new THREE.Group();
 
-  // Unit-length cone pointing along +Z from origin (apex at z=0, open base at z=+1)
-  const outerGeo = new THREE.ConeGeometry(1.0, 1.0, 28, 1, true);
-  // Default ConeGeometry has apex at y=+0.5, base at y=-0.5.
-  // Rotate so apex is at z=0 and base is at z=+1!
-  outerGeo.rotateX(-Math.PI / 2);
-  outerGeo.translate(0, 0, 0.5);
+  // Dynamic outer volumetric yellow cone (vertex 0 = apex, 1..BEAM_SEG = wall/floor/ceiling hit rim)
+  const coneIndices = [];
+  for (let i = 0; i < BEAM_SEG; i++) {
+    const next = (i + 1) % BEAM_SEG;
+    coneIndices.push(0, i + 1, next + 1);
+  }
+
+  const outerGeo = new THREE.BufferGeometry();
+  const outerPos = new Float32Array((BEAM_SEG + 1) * 3);
+  outerGeo.setAttribute('position', new THREE.BufferAttribute(outerPos, 3));
+  outerGeo.setIndex(coneIndices);
 
   const outerMat = new THREE.MeshBasicMaterial({
     color: 0xfacc15,
     transparent: true,
-    opacity: 0.22,
+    opacity: 0.20,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
   const beamOuter = new THREE.Mesh(outerGeo, outerMat);
+  beamOuter.frustumCulled = false;
   beamGroup.add(beamOuter);
+
+  // Dynamic inner brighter yellow core cone
+  const innerGeo = new THREE.BufferGeometry();
+  const innerPos = new Float32Array((BEAM_SEG + 1) * 3);
+  innerGeo.setAttribute('position', new THREE.BufferAttribute(innerPos, 3));
+  innerGeo.setIndex(coneIndices);
 
   const innerMat = new THREE.MeshBasicMaterial({
     color: 0xfef08a,
     transparent: true,
-    opacity: 0.34,
+    opacity: 0.28,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
   });
-  const beamInner = new THREE.Mesh(outerGeo, innerMat);
+  const beamInner = new THREE.Mesh(innerGeo, innerMat);
+  beamInner.frustumCulled = false;
   beamGroup.add(beamInner);
 
-  scene.add(beamGroup);
+  // Dynamic surface-hugging yellow scan-scope perimeter ribbon (folds cleanly over wall/floor/ceiling corners!)
+  const ringIndices = [];
+  for (let i = 0; i < BEAM_SEG; i++) {
+    const next = (i + 1) % BEAM_SEG;
+    const i0 = i * 2;
+    const i1 = i * 2 + 1;
+    const n0 = next * 2;
+    const n1 = next * 2 + 1;
+    ringIndices.push(i0, i1, n1, i0, n1, n0);
+  }
 
-  // Projected Yellow Scan-Scope Ring on Wall/Floor/Ceiling
-  const reticleGroup = new THREE.Group();
-  const rOuter = new THREE.Mesh(
-    new THREE.RingGeometry(0.24, 0.29, 36),
-    new THREE.MeshBasicMaterial({
-      color: 0xfde047,
-      transparent: true,
-      opacity: 0.92,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-    })
-  );
-  const rDisc = new THREE.Mesh(
-    new THREE.CircleGeometry(0.24, 32),
-    new THREE.MeshBasicMaterial({
-      color: 0xfacc15,
-      transparent: true,
-      opacity: 0.16,
-      side: THREE.DoubleSide,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-  const rCenter = new THREE.Mesh(
-    new THREE.RingGeometry(0.03, 0.055, 20),
+  const ringGeo = new THREE.BufferGeometry();
+  const ringPos = new Float32Array(BEAM_SEG * 2 * 3);
+  ringGeo.setAttribute('position', new THREE.BufferAttribute(ringPos, 3));
+  ringGeo.setIndex(ringIndices);
+
+  const ringMat = new THREE.MeshBasicMaterial({
+    color: 0xfde047,
+    transparent: true,
+    opacity: 0.92,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const beamRing = new THREE.Mesh(ringGeo, ringMat);
+  beamRing.frustumCulled = false;
+  beamGroup.add(beamRing);
+
+  // Center bullseye reticle dot flush on the surface
+  const centerDot = new THREE.Mesh(
+    new THREE.RingGeometry(0.024, 0.046, 20),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
@@ -716,13 +736,15 @@ function buildYellowScanBeam() {
       depthWrite: false,
     })
   );
-  reticleGroup.add(rOuter, rDisc, rCenter);
-  scene.add(reticleGroup);
+  beamGroup.add(centerDot);
+
+  scene.add(beamGroup);
 
   state.beamGroup = beamGroup;
   state.beamOuter = beamOuter;
   state.beamInner = beamInner;
-  state.beamReticle = reticleGroup;
+  state.beamRing = beamRing;
+  state.beamReticle = centerDot;
 }
 
 // ============================================================
@@ -1461,6 +1483,118 @@ function updateLookOrientation(dt) {
   state.lookPitch = THREE.MathUtils.lerp(state.lookPitch, targetPitch, turnLerp);
 }
 
+// Pre-computed sin/cos table & scratch vectors for zero-allocation surface-conforming beam raycasting
+const BEAM_COS = new Float32Array(BEAM_SEG);
+const BEAM_SIN = new Float32Array(BEAM_SEG);
+for (let i = 0; i < BEAM_SEG; i++) {
+  const th = (i / BEAM_SEG) * Math.PI * 2;
+  BEAM_COS[i] = Math.cos(th);
+  BEAM_SIN[i] = Math.sin(th);
+}
+const _beamRight = new THREE.Vector3();
+const _beamUp = new THREE.Vector3();
+const _worldUp = new THREE.Vector3(0, 1, 0);
+const _rayDir = new THREE.Vector3();
+const _hitPos = new THREE.Vector3();
+const _hitNorm = new THREE.Vector3();
+const _centerPos = new THREE.Vector3();
+const _centerNorm = new THREE.Vector3();
+const _lookPt = new THREE.Vector3();
+
+function raycastCabinSurface(origin, dir, maxT, outPos, outNorm) {
+  let bestT = maxT;
+  let nx = 0, ny = 0, nz = 1;
+
+  // Left & right cabin walls
+  if (dir.x < -1e-4) {
+    const tW = (-CABIN_HALF_W - origin.x) / dir.x;
+    if (tW > 0.04 && tW < bestT) { bestT = tW; nx = 1; ny = 0; nz = 0; }
+  } else if (dir.x > 1e-4) {
+    const tW = (CABIN_HALF_W - origin.x) / dir.x;
+    if (tW > 0.04 && tW < bestT) { bestT = tW; nx = -1; ny = 0; nz = 0; }
+  }
+  // Floor & ceiling
+  if (dir.y < -1e-4) {
+    const tF = (0 - origin.y) / dir.y;
+    if (tF > 0.04 && tF < bestT) { bestT = tF; nx = 0; ny = 1; nz = 0; }
+  } else if (dir.y > 1e-4) {
+    const tC = (CABIN_HEIGHT - origin.y) / dir.y;
+    if (tC > 0.04 && tC < bestT) { bestT = tC; nx = 0; ny = -1; nz = 0; }
+  }
+  // Airlock end wall & Bay 0 back wall
+  if (dir.z < -1e-4) {
+    const tA = (AIRLOCK_Z - origin.z) / dir.z;
+    if (tA > 0.04 && tA < bestT) { bestT = tA; nx = 0; ny = 0; nz = 1; }
+  } else if (dir.z > 1e-4) {
+    const tB = (0 - origin.z) / dir.z;
+    if (tB > 0.04 && tB < bestT) { bestT = tB; nx = 0; ny = 0; nz = -1; }
+  }
+
+  // Nearby KOZ obstacle boxes (with exact hit face normal!)
+  for (let i = 0; i < state.obstacles.length; i++) {
+    const ob = state.obstacles[i];
+    if (Math.abs(ob.z - origin.z) > maxT + 1.2) continue;
+    const bc = ob.group.position;
+    let tmin = 0.0;
+    let tmax = bestT;
+    let hitAxis = -1;
+    let hitSign = 0;
+
+    // X slab
+    if (Math.abs(dir.x) < 1e-6) {
+      if (origin.x < bc.x - ob.halfX || origin.x > bc.x + ob.halfX) continue;
+    } else {
+      let t1 = (bc.x - ob.halfX - origin.x) / dir.x;
+      let t2 = (bc.x + ob.halfX - origin.x) / dir.x;
+      let s = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; s = 1; }
+      if (t1 > tmin) { tmin = t1; hitAxis = 0; hitSign = s; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    // Y slab
+    if (Math.abs(dir.y) < 1e-6) {
+      if (origin.y < bc.y - ob.halfY || origin.y > bc.y + ob.halfY) continue;
+    } else {
+      let t1 = (bc.y - ob.halfY - origin.y) / dir.y;
+      let t2 = (bc.y + ob.halfY - origin.y) / dir.y;
+      let s = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; s = 1; }
+      if (t1 > tmin) { tmin = t1; hitAxis = 1; hitSign = s; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+    // Z slab
+    if (Math.abs(dir.z) < 1e-6) {
+      if (origin.z < bc.z - ob.halfZ || origin.z > bc.z + ob.halfZ) continue;
+    } else {
+      let t1 = (bc.z - ob.halfZ - origin.z) / dir.z;
+      let t2 = (bc.z + ob.halfZ - origin.z) / dir.z;
+      let s = -1;
+      if (t1 > t2) { const tmp = t1; t1 = t2; t2 = tmp; s = 1; }
+      if (t1 > tmin) { tmin = t1; hitAxis = 2; hitSign = s; }
+      if (t2 < tmax) tmax = t2;
+      if (tmin > tmax) continue;
+    }
+
+    if (tmin > 0.04 && tmin < bestT) {
+      bestT = tmin;
+      nx = hitAxis === 0 ? hitSign : 0;
+      ny = hitAxis === 1 ? hitSign : 0;
+      nz = hitAxis === 2 ? hitSign : 0;
+    }
+  }
+
+  // Pull hit slightly inward along surface normal (0.02m) to avoid z-fighting
+  outPos.set(
+    origin.x + dir.x * bestT + nx * 0.02,
+    origin.y + dir.y * bestT + ny * 0.02,
+    origin.z + dir.z * bestT + nz * 0.02
+  );
+  outNorm.set(nx, ny, nz);
+  return bestT;
+}
+
 function updateScannerBeam(dt) {
   const diff = DIFFICULTIES[state.difficulty];
 
@@ -1471,58 +1605,73 @@ function updateScannerBeam(dt) {
     .applyEuler(lookEuler)
     .add(state.playerPos);
 
-  // Beam points straight along where Int-Ball2 is looking!
+  // Beam center axis points straight along where Int-Ball2 is looking!
   const dir = new THREE.Vector3(0, 0, -1).applyEuler(lookEuler).normalize();
 
-  // Compute intersection with cabin walls/floor/ceiling/airlock
-  let bestT = 7.2;
-  const hitNormal = new THREE.Vector3(0, 0, 1);
+  // Build orthonormal tangent frame (right, up) perpendicular to beam dir
+  _beamRight.crossVectors(dir, _worldUp);
+  if (_beamRight.lengthSq() < 1e-4) _beamRight.set(1, 0, 0);
+  else _beamRight.normalize();
+  _beamUp.crossVectors(_beamRight, dir).normalize();
 
-  if (dir.x < -1e-4) {
-    const tW = (-CABIN_HALF_W - origin.x) / dir.x;
-    if (tW > 0.05 && tW < bestT) { bestT = tW; hitNormal.set(1, 0, 0); }
-  } else if (dir.x > 1e-4) {
-    const tW = (CABIN_HALF_W - origin.x) / dir.x;
-    if (tW > 0.05 && tW < bestT) { bestT = tW; hitNormal.set(-1, 0, 0); }
+  const maxRange = 7.2;
+  raycastCabinSurface(origin, dir, maxRange, _centerPos, _centerNorm);
+
+  // Cone half-angles for outer rim, inner ring rim, and inner bright core cone
+  const outerAngle = diff.scanConeAngle * 0.72;
+  const ringInnerAngle = outerAngle * 0.85;
+  const coreAngle = outerAngle * 0.44;
+
+  const cosOut = Math.cos(outerAngle), sinOut = Math.sin(outerAngle);
+  const cosIn  = Math.cos(ringInnerAngle), sinIn = Math.sin(ringInnerAngle);
+  const cosCore = Math.cos(coreAngle), sinCore = Math.sin(coreAngle);
+
+  const outerArr = state.beamOuter.geometry.attributes.position.array;
+  const innerArr = state.beamInner.geometry.attributes.position.array;
+  const ringArr  = state.beamRing.geometry.attributes.position.array;
+
+  // Apex vertex 0 for both cones
+  outerArr[0] = origin.x; outerArr[1] = origin.y; outerArr[2] = origin.z;
+  innerArr[0] = origin.x; innerArr[1] = origin.y; innerArr[2] = origin.z;
+
+  // Raycast every perimeter ray onto walls, floor, ceiling, airlock & obstacle boxes!
+  for (let i = 0; i < BEAM_SEG; i++) {
+    const c = BEAM_COS[i];
+    const s = BEAM_SIN[i];
+    const tx = _beamRight.x * c + _beamUp.x * s;
+    const ty = _beamRight.y * c + _beamUp.y * s;
+    const tz = _beamRight.z * c + _beamUp.z * s;
+
+    // 1. Outer perimeter ray -> shapes both outer cone rim AND outer edge of yellow ring
+    _rayDir.set(dir.x * cosOut + tx * sinOut, dir.y * cosOut + ty * sinOut, dir.z * cosOut + tz * sinOut).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    const vIdx = (i + 1) * 3;
+    outerArr[vIdx] = _hitPos.x; outerArr[vIdx + 1] = _hitPos.y; outerArr[vIdx + 2] = _hitPos.z;
+    const rOutIdx = (i * 2 + 1) * 3;
+    ringArr[rOutIdx] = _hitPos.x; ringArr[rOutIdx + 1] = _hitPos.y; ringArr[rOutIdx + 2] = _hitPos.z;
+
+    // 2. Inner ring edge ray -> shapes inner edge of yellow ring cleanly around 90° corners
+    _rayDir.set(dir.x * cosIn + tx * sinIn, dir.y * cosIn + ty * sinIn, dir.z * cosIn + tz * sinIn).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    const rInIdx = (i * 2) * 3;
+    ringArr[rInIdx] = _hitPos.x; ringArr[rInIdx + 1] = _hitPos.y; ringArr[rInIdx + 2] = _hitPos.z;
+
+    // 3. Inner bright core cone ray
+    _rayDir.set(dir.x * cosCore + tx * sinCore, dir.y * cosCore + ty * sinCore, dir.z * cosCore + tz * sinCore).normalize();
+    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+    innerArr[vIdx] = _hitPos.x; innerArr[vIdx + 1] = _hitPos.y; innerArr[vIdx + 2] = _hitPos.z;
   }
-  if (dir.y < -1e-4) {
-    const tF = (0 - origin.y) / dir.y;
-    if (tF > 0.05 && tF < bestT) { bestT = tF; hitNormal.set(0, 1, 0); }
-  } else if (dir.y > 1e-4) {
-    const tC = (CABIN_HEIGHT - origin.y) / dir.y;
-    if (tC > 0.05 && tC < bestT) { bestT = tC; hitNormal.set(0, -1, 0); }
-  }
-  if (dir.z < -1e-4) {
-    const tA = (AIRLOCK_Z - origin.z) / dir.z;
-    if (tA > 0.05 && tA < bestT) { bestT = tA; hitNormal.set(0, 0, 1); }
-  }
 
-  // Also stop beam if blocked by a KOZ obstacle box
-  for (const ob of state.obstacles) {
-    const tOb = rayIntersectsBox(origin, dir, ob.group.position, ob.halfX, ob.halfY, ob.halfZ, bestT);
-    if (tOb !== null && tOb < bestT) {
-      bestT = tOb;
-      hitNormal.set(0, 0, 1);
-    }
-  }
+  state.beamOuter.geometry.attributes.position.needsUpdate = true;
+  state.beamInner.geometry.attributes.position.needsUpdate = true;
+  state.beamRing.geometry.attributes.position.needsUpdate = true;
 
-  const hitPoint = origin.clone().addScaledVector(dir, bestT);
+  // Position center bullseye flush on hit surface (lookAt avoids antiparallel normal edge case)
+  state.beamReticle.position.copy(_centerPos);
+  _lookPt.copy(_centerPos).add(_centerNorm);
+  state.beamReticle.lookAt(_lookPt);
 
-  // Orient & scale the yellow scan cone beam smoothly toward hitPoint (no antiparallel flip)
-  state.beamGroup.position.copy(origin);
-  state.beamGroup.lookAt(hitPoint);
-
-  const coneRadius = Math.max(0.18, bestT * Math.tan(diff.scanConeAngle * 0.72));
-  state.beamOuter.scale.set(coneRadius, coneRadius, bestT);
-  state.beamInner.scale.set(coneRadius * 0.45, coneRadius * 0.45, bestT);
-
-  // Position yellow projected scan reticle on hit surface
-  state.beamReticle.position.copy(hitPoint).addScaledVector(hitNormal, 0.025);
-  state.beamReticle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hitNormal);
-  const retScale = THREE.MathUtils.clamp(coneRadius / 0.28, 0.55, 1.85);
-  state.beamReticle.scale.setScalar(retScale);
-
-  beamSpotLight.position.copy(hitPoint).addScaledVector(hitNormal, 0.35);
+  beamSpotLight.position.copy(_centerPos).addScaledVector(_centerNorm, 0.35);
 
   // Check if the yellow scan scope hits any unscanned target!
   let lockedTarget = null;
@@ -1575,9 +1724,11 @@ function updateScannerBeam(dt) {
     const s = 0.4 + lockedTarget.scanProgress * 0.9;
     lockedTarget.progRing.scale.set(s, s, 1);
 
-    // Brighten yellow beam on active lock!
-    state.beamOuter.material.opacity = 0.38;
-    state.beamInner.material.opacity = 0.56;
+    // Brighten yellow beam & surface-hugging ring on active lock!
+    state.beamOuter.material.opacity = 0.34;
+    state.beamInner.material.opacity = 0.48;
+    state.beamRing.material.color.setHex(0xfef9c3);
+    state.beamRing.material.opacity = 1.0;
     beamSpotLight.intensity = 3.6;
 
     sound.updateScanHum(true, lockedTarget.scanProgress);
@@ -1590,8 +1741,10 @@ function updateScannerBeam(dt) {
       completeTarget(lockedTarget);
     }
   } else {
-    state.beamOuter.material.opacity = 0.22;
-    state.beamInner.material.opacity = 0.34;
+    state.beamOuter.material.opacity = 0.20;
+    state.beamInner.material.opacity = 0.28;
+    state.beamRing.material.color.setHex(0xfde047);
+    state.beamRing.material.opacity = 0.90;
     beamSpotLight.intensity = 2.0;
     sound.updateScanHum(false, 0);
     scanHud.classList.remove('active');

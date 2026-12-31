@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b15';
-import { sound } from './audio.js?v=20261231b15';
+import { initI18n, t } from './i18n.js?v=20261231b16';
+import { sound } from './audio.js?v=20261231b16';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -1145,6 +1145,11 @@ function canImpaleHere(candidate) {
   return true;
 }
 
+function breachProximity(wallPos) {
+  const d = wallPos.distanceTo(state.playerPos);
+  return THREE.MathUtils.clamp(1 / (1 + 0.085 * d), 0.22, 1.0);
+}
+
 function reStrikeOpenBreach(b, diff) {
   b.phase = 'telegraph';
   b.isReStrike = true;
@@ -1157,7 +1162,7 @@ function reStrikeOpenBreach(b, diff) {
   b.warnRing.visible = true;
   b.warnInner.visible = true;
   b.mistGroup.visible = false;
-  sound.playWarning();
+  sound.playWarning(breachProximity(b.wallPos));
 }
 
 function countActiveBreaches() {
@@ -1172,12 +1177,9 @@ function spawnAlienBreach(forcedSide = null) {
   const diff = DIFFICULTIES[state.difficulty];
   if (countActiveBreaches() >= diff.maxConcurrent) return;
 
-  // Option #3: Re-stab through an already-open torn breach hole nearby!
+  // Option #3: Re-stab through an already-open torn breach hole anywhere in the 36m cabin!
   const openCandidates = state.breaches.filter((b) =>
-    b.phase === 'open' &&
-    (!forcedSide || b.wallSide === forcedSide) &&
-    b.wallPos.z <= state.playerPos.z + 0.5 &&
-    b.wallPos.z >= state.playerPos.z - 5.2
+    b.phase === 'open' && (!forcedSide || b.wallSide === forcedSide)
   );
   if (openCandidates.length > 0 && Math.random() < diff.reStrikeChance) {
     const chosen = openCandidates[Math.floor(Math.random() * openCandidates.length)];
@@ -1185,44 +1187,58 @@ function spawnAlienBreach(forcedSide = null) {
     return;
   }
 
-  // Prune only a far-behind open breach (>14m behind player) if over 16 persistent holes
-  if (state.breaches.length >= 16) {
-    const pruneIdx = state.breaches.findIndex((b) => b.phase === 'open' && b.wallPos.z > state.playerPos.z + 14.0);
-    if (pruneIdx !== -1) {
-      state.breachGroup.remove(state.breaches[pruneIdx].root);
-      state.breaches.splice(pruneIdx, 1);
+  // Keep up to 22 persistent hull breaches along the 36m cabin; only prune the farthest behind if exceeded
+  if (state.breaches.length >= 22) {
+    let farthestIdx = -1;
+    let farthestDist = 0;
+    for (let i = 0; i < state.breaches.length; i++) {
+      const b = state.breaches[i];
+      if (b.phase !== 'open') continue;
+      const d = b.wallPos.distanceTo(state.playerPos);
+      if (d > farthestDist) {
+        farthestDist = d;
+        farthestIdx = i;
+      }
+    }
+    if (farthestIdx !== -1) {
+      state.breachGroup.remove(state.breaches[farthestIdx].root);
+      state.breaches.splice(farthestIdx, 1);
     }
   }
 
-  // Choose wall side (weighted slightly toward left/right like reference image, plus ceiling/floor!)
+  // Choose any cabin surface (left wall, right wall, ceiling, floor)
   const sides = ['left', 'right', 'left', 'right', 'ceiling', 'floor'];
   const side = forcedSide || sides[Math.floor(Math.random() * sides.length)];
 
-  // Pick a fresh spot ahead that doesn't overlap an existing torn breach hole
+  // Pick a truly random spot across the ENTIRE 36m cabin (not only close to Ball2!)
   let wallPos = null;
   const normal = new THREE.Vector3();
 
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const leadDist = 1.35 + Math.random() * 2.15;
-    let z = state.playerPos.z - leadDist;
-    if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
-    if (z > -2.0) z = -2.4;
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let z;
+    if (Math.random() < 0.72) {
+      // Truly random position anywhere along the full 36m space cabin!
+      z = -(2.0 + Math.random() * (CABIN_LENGTH - 4.0));
+    } else {
+      // Occasional strike in Ball2's broader corridor zone (-9m ahead to +2m behind)
+      z = THREE.MathUtils.clamp(state.playerPos.z - (Math.random() * 11.0 - 2.0), AIRLOCK_Z + 2.0, -2.0);
+    }
 
     const cand = new THREE.Vector3();
     if (side === 'left') {
-      const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+      const y = 0.46 + Math.random() * (CABIN_HEIGHT - 0.92);
       cand.set(-CABIN_HALF_W, y, z);
       normal.set(1, 0, 0);
     } else if (side === 'right') {
-      const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+      const y = 0.46 + Math.random() * (CABIN_HEIGHT - 0.92);
       cand.set(CABIN_HALF_W, y, z);
       normal.set(-1, 0, 0);
     } else if (side === 'ceiling') {
-      const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+      const x = -0.74 + Math.random() * 1.48;
       cand.set(x, CABIN_HEIGHT, z);
       normal.set(0, -1, 0);
     } else {
-      const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+      const x = -0.74 + Math.random() * 1.48;
       cand.set(x, 0, z);
       normal.set(0, 1, 0);
     }
@@ -1238,7 +1254,7 @@ function spawnAlienBreach(forcedSide = null) {
 
   const breach = createBreachObject(side, wallPos, normal, diff.penetration, diff);
   state.breaches.push(breach);
-  sound.playWarning();
+  sound.playWarning(breachProximity(wallPos));
 }
 
 function updateBreaches(dt) {
@@ -1272,8 +1288,11 @@ function updateBreaches(dt) {
       b.warnMat.color.setHex(pulse > 0.8 ? 0xe879f9 : 0x4ade80);
       b.warnMat.opacity = 0.45 + 0.55 * pulse;
       b.warnInner.material.opacity = 0.12 + p * 0.45;
-      activeWarnSide = b.wallSide;
-      activeWarnReStrike = b.isReStrike;
+      const distToBall = b.wallPos.distanceTo(state.playerPos);
+      if (distToBall < 9.0) {
+        activeWarnSide = b.wallSide;
+        activeWarnReStrike = b.isReStrike;
+      }
 
       if (b.timer >= b.warnDuration) {
         b.phase = 'strike';
@@ -1292,9 +1311,12 @@ function updateBreaches(dt) {
           d.mesh.scale.setScalar(1);
           d.mesh.position.set((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, 0.05);
         }
-        sound.playBreach();
-        triggerFlash('breach', 220);
-        state.shake = Math.max(state.shake, 0.14);
+        const prox = breachProximity(b.wallPos);
+        sound.playBreach(prox);
+        if (distToBall < 10.0) {
+          triggerFlash('breach', 220);
+        }
+        state.shake = Math.max(state.shake, 0.16 * prox * prox);
       }
     } else if (b.phase === 'strike') {
       const p = Math.min(1, b.timer / b.strikeDuration);

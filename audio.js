@@ -159,10 +159,11 @@ class SoundEngine {
     this.scanGain.gain.setTargetAtTime(0.065, now, 0.04);
   }
 
-  playWarning() {
-    // High-tone urgent UFO approach alert (crisp high-pitched sci-fi sonar pulses)
+  playWarning(vol = 1.0) {
+    // High-tone urgent UFO approach alert (distance-scaled across the 36m cabin)
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const gainScale = Math.max(0.18, Math.min(1.0, vol));
     for (let i = 0; i < 3; i++) {
       const t0 = now + i * 0.14;
       const osc = this.ctx.createOscillator();
@@ -179,11 +180,11 @@ class SoundEngine {
       overtone.frequency.exponentialRampToValueAtTime(3400 + i * 320, t0 + 0.09);
 
       g.gain.setValueAtTime(0.001, t0);
-      g.gain.linearRampToValueAtTime(0.095, t0 + 0.012);
+      g.gain.linearRampToValueAtTime(0.095 * gainScale, t0 + 0.012);
       g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.115);
 
       og.gain.setValueAtTime(0.001, t0);
-      og.gain.linearRampToValueAtTime(0.035, t0 + 0.012);
+      og.gain.linearRampToValueAtTime(0.035 * gainScale, t0 + 0.012);
       og.gain.exponentialRampToValueAtTime(0.001, t0 + 0.10);
 
       osc.connect(g);
@@ -198,10 +199,11 @@ class SoundEngine {
     }
   }
 
-  playBreach() {
-    // Deep low-tone heavy metallic "KUAN!!" (哐!) steel hull breach impact
+  playBreach(vol = 1.0) {
+    // Deep low-tone heavy metallic "KUAN!!" (哐!) steel hull breach impact (distance-scaled)
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
+    const gainScale = Math.max(0.20, Math.min(1.0, vol));
 
     // 1. Sharp metallic "K-" steel-rip transient attack
     const len = Math.floor(this.ctx.sampleRate * 0.42);
@@ -216,10 +218,10 @@ class SoundEngine {
     const nFilter = this.ctx.createBiquadFilter();
     nFilter.type = 'bandpass';
     nFilter.Q.value = 1.6;
-    nFilter.frequency.setValueAtTime(980, now);
+    nFilter.frequency.setValueAtTime(980 * (0.65 + 0.35 * gainScale), now);
     nFilter.frequency.exponentialRampToValueAtTime(140, now + 0.38);
     const ng = this.ctx.createGain();
-    ng.gain.setValueAtTime(0.28, now);
+    ng.gain.setValueAtTime(0.28 * gainScale, now);
     ng.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
     noise.connect(nFilter);
     nFilter.connect(ng);
@@ -230,12 +232,12 @@ class SoundEngine {
     const clangFilter = this.ctx.createBiquadFilter();
     clangFilter.type = 'lowpass';
     clangFilter.Q.value = 3.2;
-    clangFilter.frequency.setValueAtTime(1050, now);
+    clangFilter.frequency.setValueAtTime(1050 * (0.55 + 0.45 * gainScale), now);
     clangFilter.frequency.exponentialRampToValueAtTime(150, now + 0.92);
 
     const clangMaster = this.ctx.createGain();
     clangMaster.gain.setValueAtTime(0.001, now);
-    clangMaster.gain.linearRampToValueAtTime(0.26, now + 0.008);
+    clangMaster.gain.linearRampToValueAtTime(0.26 * gainScale, now + 0.008);
     clangMaster.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
     clangFilter.connect(clangMaster);
     clangMaster.connect(this.ctx.destination);
@@ -278,7 +280,7 @@ class SoundEngine {
     sub.type = 'sine';
     sub.frequency.setValueAtTime(118, now);
     sub.frequency.exponentialRampToValueAtTime(34, now + 0.72);
-    sg.gain.setValueAtTime(0.32, now);
+    sg.gain.setValueAtTime(0.32 * gainScale, now);
     sg.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
     sub.connect(sg);
     sg.connect(this.ctx.destination);

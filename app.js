@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b10';
-import { sound } from './audio.js?v=20261231b10';
+import { initI18n, t } from './i18n.js?v=20261231b11';
+import { sound } from './audio.js?v=20261231b11';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -17,11 +17,11 @@ const DIFFICULTIES = {
   easy: {
     id: 'easy',
     labelKey: 'diffEasyShort',
-    breachInterval: [3.8, 5.2],
-    warnDuration: 1.85,
-    strikeDuration: 0.40,
+    breachInterval: [4.2, 5.8],
+    warnDuration: 2.10,
+    strikeDuration: 0.42,
     holdDuration: 1.15,
-    retractDuration: 0.75,
+    retractDuration: 0.78,
     penetration: 1.48,
     maxConcurrent: 1,
     doubleChance: 0.0,
@@ -29,8 +29,8 @@ const DIFFICULTIES = {
     movingObstacles: false,
     scanDuration: 0.55,
     scanConeAngle: 0.30, // ~17 deg
-    cruiseSpeed: 0.82,
-    lateralSpeed: 0.92,
+    cruiseSpeed: 0.49,
+    lateralSpeed: 0.55,
     reStrikeChance: 0.32,
     impaleChance: 0.0,
     maxImpaled: 0,
@@ -39,11 +39,11 @@ const DIFFICULTIES = {
   medium: {
     id: 'medium',
     labelKey: 'diffMediumShort',
-    breachInterval: [2.6, 3.8],
-    warnDuration: 1.48,
-    strikeDuration: 0.32,
+    breachInterval: [3.0, 4.3],
+    warnDuration: 1.70,
+    strikeDuration: 0.34,
     holdDuration: 1.25,
-    retractDuration: 0.65,
+    retractDuration: 0.68,
     penetration: 1.66,
     maxConcurrent: 2,
     doubleChance: 0.22,
@@ -51,8 +51,8 @@ const DIFFICULTIES = {
     movingObstacles: false,
     scanDuration: 0.65,
     scanConeAngle: 0.25, // ~14.3 deg
-    cruiseSpeed: 0.96,
-    lateralSpeed: 1.02,
+    cruiseSpeed: 0.58,
+    lateralSpeed: 0.61,
     reStrikeChance: 0.50,
     impaleChance: 0.28,
     maxImpaled: 2,
@@ -61,11 +61,11 @@ const DIFFICULTIES = {
   hard: {
     id: 'hard',
     labelKey: 'diffHardShort',
-    breachInterval: [1.8, 2.7],
-    warnDuration: 1.18,
-    strikeDuration: 0.25,
+    breachInterval: [2.1, 3.1],
+    warnDuration: 1.36,
+    strikeDuration: 0.27,
     holdDuration: 1.35,
-    retractDuration: 0.58,
+    retractDuration: 0.60,
     penetration: 1.82,
     maxConcurrent: 3,
     doubleChance: 0.48,
@@ -73,8 +73,8 @@ const DIFFICULTIES = {
     movingObstacles: true,
     scanDuration: 0.75,
     scanConeAngle: 0.21, // ~12 deg
-    cruiseSpeed: 1.12,
-    lateralSpeed: 1.12,
+    cruiseSpeed: 0.67,
+    lateralSpeed: 0.67,
     reStrikeChance: 0.65,
     impaleChance: 0.40,
     maxImpaled: 3,
@@ -272,6 +272,16 @@ const state = {
   lookPitch: 0,
   shake: 0,
   bumpCooldown: 0,
+  suctionLevel: 0,
+
+  // Airflow turbulence / buoyant bumping spring-damper state
+  airBumpX: 0,
+  airBumpY: 0,
+  airBumpRoll: 0,
+  airBumpVelX: 0,
+  airBumpVelY: 0,
+  airBumpVelRoll: 0,
+  airGustTimer: 0.35,
 
   // Controls
   joyX: 0, // [-1, 1]
@@ -1190,7 +1200,7 @@ function spawnAlienBreach(forcedSide = null) {
   const normal = new THREE.Vector3();
 
   for (let attempt = 0; attempt < 6; attempt++) {
-    const leadDist = 1.65 + Math.random() * 2.85;
+    const leadDist = 1.35 + Math.random() * 2.15;
     let z = state.playerPos.z - leadDist;
     if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
     if (z > -2.0) z = -2.4;
@@ -1366,7 +1376,7 @@ function updateBreaches(dt) {
           const factor = Math.pow(1 - dist / suctionRange, 1.45);
           maxSuction = Math.max(maxSuction, factor);
           // Pull gently toward the open breach (propellers can easily counter it)
-          const pullStrength = 0.78 * factor;
+          const pullStrength = 0.52 * factor;
           state.playerVel.addScaledVector(toHole.divideScalar(dist), pullStrength * dt);
         }
       }
@@ -1393,6 +1403,7 @@ function updateBreaches(dt) {
     }
   }
 
+  state.suctionLevel = maxSuction;
   sound.updateVacuumHiss(maxSuction);
 
   // Update HUD directional breach warning or decompression suction indicator
@@ -1937,21 +1948,57 @@ function updatePlayerMovement(dt) {
 
   // Realistic ducted-propeller microgravity acceleration & soft zero-g damping
   const isThrusting = Math.abs(desiredVx) > 0.02 || Math.abs(desiredVy) > 0.02 || Math.abs(desiredVz) > 0.02;
-  const response = isThrusting ? 3.2 : 2.5;
+  const response = isThrusting ? 2.6 : 2.1;
   state.playerVel.x = THREE.MathUtils.lerp(state.playerVel.x, desiredVx, 1 - Math.exp(-response * dt));
   state.playerVel.y = THREE.MathUtils.lerp(state.playerVel.y, desiredVy, 1 - Math.exp(-response * dt));
   state.playerVel.z = THREE.MathUtils.lerp(state.playerVel.z, desiredVz, 1 - Math.exp(-response * dt));
 
-  // Modulate subtle 8-fan ducted propeller hum based on thrust speed
+  // Airflow bumping & buoyant micro-turbulence (riding pressurized cabin ventilation & 8-fan pulses)
   const speedNorm = Math.min(1, state.playerVel.length() / (diff.cruiseSpeed * 1.45));
+  const turbAmp = 0.45 + speedNorm * 0.95 + state.suctionLevel * 1.25;
+
+  state.airGustTimer -= dt;
+  if (state.airGustTimer <= 0) {
+    // Periodic soft air-pocket bump impulses (more frequent when moving or near air-leaks)
+    state.airGustTimer = (0.28 + Math.random() * 0.36) / (0.85 + speedNorm * 0.55 + state.suctionLevel * 0.7);
+    const gustY = (Math.random() - 0.5) * 0.24 * turbAmp;
+    const gustX = (Math.random() - 0.5) * 0.16 * turbAmp;
+    const gustR = (Math.random() - 0.5) * 0.22 * turbAmp;
+    state.airBumpVelY += gustY;
+    state.airBumpVelX += gustX;
+    state.airBumpVelRoll += gustR;
+    // Slight physical airflow nudge on Ball2's floating velocity too
+    state.playerVel.y += gustY * 0.22;
+    state.playerVel.x += gustX * 0.18;
+  }
+
+  // Spring-damper integration for buoyant air-cushion bobbing/bumping
+  const stiff = 22.0;
+  const damp = 4.2;
+  state.airBumpVelX += (-stiff * state.airBumpX - damp * state.airBumpVelX) * dt;
+  state.airBumpVelY += (-stiff * state.airBumpY - damp * state.airBumpVelY) * dt;
+  state.airBumpVelRoll += (-18.0 * state.airBumpRoll - 3.8 * state.airBumpVelRoll) * dt;
+  state.airBumpX = THREE.MathUtils.clamp(state.airBumpX + state.airBumpVelX * dt, -0.045, 0.045);
+  state.airBumpY = THREE.MathUtils.clamp(state.airBumpY + state.airBumpVelY * dt, -0.055, 0.055);
+  state.airBumpRoll = THREE.MathUtils.clamp(state.airBumpRoll + state.airBumpVelRoll * dt, -0.065, 0.065);
+
+  // Modulate subtle 8-fan ducted propeller hum based on thrust speed
   sound.updatePropellerHum(speedNorm);
 
   state.playerPos.addScaledVector(state.playerVel, dt);
 
-  // Clamp strictly inside the Kibo cabin interior
+  // Clamp strictly inside the Kibo cabin interior with soft elastic air-cushion rebound
   const marginX = CABIN_HALF_W - PLAYER_RADIUS - 0.06;
   const minY = PLAYER_RADIUS + 0.06;
   const maxY = CABIN_HEIGHT - PLAYER_RADIUS - 0.06;
+  if (state.playerPos.x <= -marginX || state.playerPos.x >= marginX) {
+    state.airBumpVelRoll += (state.playerPos.x > 0 ? -0.06 : 0.06);
+    state.playerVel.x *= -0.25;
+  }
+  if (state.playerPos.y <= minY || state.playerPos.y >= maxY) {
+    state.airBumpVelY += (state.playerPos.y > CABIN_HEIGHT / 2 ? -0.08 : 0.08);
+    state.playerVel.y *= -0.25;
+  }
   state.playerPos.x = THREE.MathUtils.clamp(state.playerPos.x, -marginX, marginX);
   state.playerPos.y = THREE.MathUtils.clamp(state.playerPos.y, minY, maxY);
   state.playerPos.z = THREE.MathUtils.clamp(state.playerPos.z, AIRLOCK_Z + 0.6, -0.55);
@@ -1973,6 +2020,14 @@ function resetGameState() {
   state.lookPitch = 0;
   state.shake = 0;
   state.bumpCooldown = 0;
+  state.suctionLevel = 0;
+  state.airBumpX = 0;
+  state.airBumpY = 0;
+  state.airBumpRoll = 0;
+  state.airBumpVelX = 0;
+  state.airBumpVelY = 0;
+  state.airBumpVelRoll = 0;
+  state.airGustTimer = 0.35;
   state.scannedCount = 0;
   state.winReason = null;
   state.joyX = 0;
@@ -2400,15 +2455,20 @@ function animate(now) {
     state.shake = 0;
   }
 
+  // Gentle continuous microgravity float wave + damped airflow bumping offsets
+  const floatWaveY = Math.sin(state.elapsed * 2.15) * 0.014 + Math.sin(state.elapsed * 5.3) * 0.005;
+  const floatWaveX = Math.cos(state.elapsed * 1.65) * 0.010;
+  const floatRoll  = Math.sin(state.elapsed * 1.85) * 0.014;
+
   camera.position.set(
-    state.playerPos.x + shakeX,
-    state.playerPos.y + shakeY,
+    state.playerPos.x + shakeX + state.airBumpX + floatWaveX,
+    state.playerPos.y + shakeY + state.airBumpY + floatWaveY,
     state.playerPos.z
   );
   camera.rotation.set(
-    state.lookPitch + shakeY * 0.45,
-    state.lookYaw + shakeX * 0.45,
-    0
+    state.lookPitch + shakeY * 0.45 + state.airBumpY * 0.42,
+    state.lookYaw + shakeX * 0.45 + state.airBumpX * 0.25,
+    state.airBumpRoll + floatRoll
   );
 
   playerHeadLight.position.copy(state.playerPos);

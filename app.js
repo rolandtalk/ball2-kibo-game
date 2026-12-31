@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b11';
-import { sound } from './audio.js?v=20261231b11';
+import { initI18n, t } from './i18n.js?v=20261231b12';
+import { sound } from './audio.js?v=20261231b12';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -2351,13 +2351,25 @@ document.getElementById('btn-menu').addEventListener('click', () => {
   sound.updateVacuumHiss(0);
 });
 
-// Mute toggle
+// Mute toggle (compact icon button)
 const muteBtn = document.getElementById('btn-mute');
 muteBtn.addEventListener('click', () => {
   sound.unlock();
   sound.setMuted(!sound.muted);
-  muteBtn.textContent = sound.muted ? t('muteOff') : t('muteOn');
+  muteBtn.textContent = sound.muted ? '🔇' : '🔊';
 });
+
+// Fullscreen toggle (reclaims mobile browser address bar for spacious 3D play)
+const fsBtn = document.getElementById('btn-fullscreen');
+if (fsBtn) {
+  fsBtn.addEventListener('click', () => {
+    if (!document.fullscreenElement) {
+      document.documentElement.requestFullscreen?.().catch(() => {});
+    } else {
+      document.exitFullscreen?.().catch(() => {});
+    }
+  });
+}
 
 // Remark modal (identical pattern to Kibo app)
 const remarkModal = document.getElementById('remark-modal');
@@ -2412,7 +2424,7 @@ buildSpaceCabin();
 buildTargets();
 buildYellowScanBeam();
 initI18n(() => {
-  muteBtn.textContent = sound.muted ? t('muteOff') : t('muteOn');
+  muteBtn.textContent = sound.muted ? '🔇' : '🔊';
   updateHudMetrics();
 });
 selectDifficulty('easy');

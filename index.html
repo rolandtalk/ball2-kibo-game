@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0b2545" />
-  <link rel="stylesheet" href="./styles.css?v=20261231b11" />
+  <link rel="stylesheet" href="./styles.css?v=20261231b12" />
   <script type="importmap">
     {
       "imports": {
@@ -30,61 +30,39 @@
   <div id="fx-flash" class="fx-flash"></div>
   <div id="touch-reticle"></div>
 
-  <!-- Top HUD Bar -->
+  <!-- Slim Single-Row Top HUD Bar -->
   <header class="topbar">
-    <div class="brand-pill">
-      <span class="brand-dot"></span>
-      <div class="brand-text">
-        <span class="badge-mini" data-i18n="badgeCourse">永慶高中 × Kibo Space Cabin</span>
-        <h1 data-i18n="brandTitle">Int-Ball2：異星金字塔突襲</h1>
-      </div>
-    </div>
-
     <div class="mission-hud" aria-label="Mission Status">
-      <div class="hud-stat">
-        <span class="hud-label" data-i18n="hudTargets">掃描目標</span>
-        <span class="hud-val yellow big-count"><span id="hud-scanned">0</span><small> / 10</small></span>
+      <div class="hud-targets-col">
+        <span class="hud-val yellow big-count"><span id="hud-scanned">0</span><small>/10</small></span>
         <div id="target-dots" class="target-dots"></div>
       </div>
       <div class="hud-sep"></div>
-      <div class="hud-stat">
-        <span class="hud-label" data-i18n="hudAirlock">距氣閘艙</span>
-        <span class="hud-val cyan" id="hud-dist">35.0m</span>
-      </div>
+      <span class="hud-val cyan" id="hud-dist" title="Airlock Distance">35.0m</span>
       <div class="hud-sep"></div>
-      <div class="hud-stat">
-        <span class="hud-label" data-i18n="hudTime">時間</span>
-        <span class="hud-val" id="hud-time">0.0s</span>
-      </div>
+      <span class="hud-val" id="hud-time" title="Time">0.0s</span>
       <div class="hud-sep"></div>
-      <div class="hud-stat">
-        <span class="hud-label" data-i18n="hudDiff">難度</span>
-        <span class="hud-val green" id="hud-diff">初級</span>
+      <span class="hud-val green" id="hud-diff" title="Difficulty">初級</span>
+    </div>
+
+    <!-- 36m Corridor Progress Mini-Map Bar (inline on landscape/desktop, slim bar on portrait) -->
+    <div class="corridor-track-wrap" aria-hidden="true">
+      <div id="corridor-track" class="corridor-track">
+        <div id="corridor-fill" class="corridor-fill"></div>
+        <div id="corridor-player" class="corridor-player" style="left: 2%;"></div>
+        <div class="corridor-airlock" title="Airlock"></div>
       </div>
     </div>
 
     <div class="top-actions">
-      <div class="lang-toggle" role="group" aria-label="Language">
-        <button class="lang-btn active" data-lang="zh" type="button">繁中</button>
-        <button class="lang-btn" data-lang="en" type="button">EN</button>
-        <button class="lang-btn" data-lang="ko" type="button">한국어</button>
-      </div>
-      <button id="btn-mute" class="ui-btn" type="button" data-i18n="muteOn">🔊 音效開</button>
-      <button id="btn-menu" class="ui-btn" type="button" data-i18n="menuBtn">☰ 難度</button>
-      <button id="btn-remark" class="remark-trigger" type="button" aria-haspopup="dialog" aria-controls="remark-modal" data-i18n="remarkBtn">
-        ⓘ 備註與部署資訊
+      <button id="btn-mute" class="ui-btn icon-btn" type="button" aria-label="Toggle Sound" title="音效開關">🔊</button>
+      <button id="btn-menu" class="ui-btn icon-btn" type="button" aria-label="Difficulty Menu" title="難度選單">☰</button>
+      <button id="btn-fullscreen" class="ui-btn icon-btn" type="button" aria-label="Fullscreen" title="全螢幕">⛶</button>
+      <button id="btn-remark" class="remark-trigger" type="button" aria-haspopup="dialog" aria-controls="remark-modal">
+        ⓘ <span class="remark-label" data-i18n="remarkBtnShort">備註</span>
       </button>
     </div>
   </header>
-
-  <!-- 36m Corridor Progress Mini-Map Bar -->
-  <div class="corridor-track-wrap" aria-hidden="true">
-    <div id="corridor-track" class="corridor-track">
-      <div id="corridor-fill" class="corridor-fill"></div>
-      <div id="corridor-player" class="corridor-player" style="left: 2%;"></div>
-      <div class="corridor-airlock" title="Airlock"></div>
-    </div>
-  </div>
 
   <!-- Directional Alien Breach Warning Banner -->
   <div id="breach-banner" role="status" aria-live="assertive">⚠ 異星破壁警告</div>
@@ -112,12 +90,10 @@
       <div class="joystick-crosshair"></div>
       <div class="joystick-knob" id="joystick-knob"></div>
     </div>
-    <span class="joystick-caption" data-i18n="joyLabel">掃描搖桿</span>
   </div>
 
   <!-- Bottom-Right Compact Flight Assist (Reverse / Boost) -->
   <div class="right-controls">
-    <div class="touch-hint-pill" data-i18n="touchHint">觸控畫面移動 · 左搖桿瞄準黃色光束</div>
     <div class="assist-row">
       <button id="btn-back" class="assist-btn" type="button" data-i18n="btnBack">◀ 後退</button>
       <button id="btn-boost" class="assist-btn boost" type="button" data-i18n="btnBoost">⚡ 加速</button>
@@ -127,10 +103,17 @@
   <!-- Start / Difficulty Selection Modal -->
   <div id="start-modal" class="overlay-modal" role="dialog" aria-modal="true" aria-labelledby="start-title">
     <div class="modal-card">
+      <div class="modal-top-row">
+        <span class="badge" data-i18n="startBadge">FIRST-PERSON KIBO SURVIVAL</span>
+        <div class="lang-toggle" role="group" aria-label="Language">
+          <button class="lang-btn active" data-lang="zh" type="button">繁中</button>
+          <button class="lang-btn" data-lang="en" type="button">EN</button>
+          <button class="lang-btn" data-lang="ko" type="button">한국어</button>
+        </div>
+      </div>
       <div class="start-hero">
         <img src="./assets/images/alien-breach.jpg" alt="Dark green pyramid UFO breaching the space cabin wall" />
         <div>
-          <span class="badge" data-i18n="startBadge">FIRST-PERSON KIBO SURVIVAL</span>
           <h2 id="start-title" data-i18n="startTitle">Int-Ball2 異星突襲任務</h2>
           <p data-i18n="startLead">神秘暗綠紫光金字塔 UFO 正隨時刺穿 500% 加長版（36m）Kibo 太空艙壁！操控 Int-Ball2 閃避致命尖端，掃描全部 10 個 AR 目標或直衝終點氣閘艙逃生。</p>
         </div>
@@ -281,6 +264,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=20261231b11"></script>
+  <script type="module" src="./app.js?v=20261231b12"></script>
 </body>
 </html>

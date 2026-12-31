@@ -1,0 +1,1822 @@
+import * as THREE from 'three';
+import { initI18n, t } from './i18n.js?v=20261231b1';
+import { sound } from './audio.js?v=20261231b1';
+
+// ============================================================
+// CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
+// ============================================================
+const CABIN_LENGTH = 36.0;
+const CABIN_HALF_W = 1.15;   // X in [-1.15, +1.15] => 2.30m wide
+const CABIN_HEIGHT = 2.30;   // Y in [0.0, 2.30]    => 2.30m high
+const PLAYER_RADIUS = 0.16;
+const START_Z = -1.0;
+const AIRLOCK_Z = -CABIN_LENGTH;
+const AIRLOCK_WIN_Z = -(CABIN_LENGTH - 1.35);
+
+const DIFFICULTIES = {
+  easy: {
+    id: 'easy',
+    labelKey: 'diffEasyShort',
+    breachInterval: [3.2, 4.4],
+    warnDuration: 1.55,
+    strikeDuration: 0.34,
+    holdDuration: 1.0,
+    retractDuration: 0.65,
+    penetration: 1.48,
+    maxConcurrent: 1,
+    doubleChance: 0.0,
+    obstacleCount: 0,
+    movingObstacles: false,
+    scanDuration: 0.48,
+    scanConeAngle: 0.30, // ~17 deg
+    cruiseSpeed: 3.15,
+  },
+  medium: {
+    id: 'medium',
+    labelKey: 'diffMediumShort',
+    breachInterval: [2.1, 3.0],
+    warnDuration: 1.18,
+    strikeDuration: 0.26,
+    holdDuration: 1.15,
+    retractDuration: 0.58,
+    penetration: 1.66,
+    maxConcurrent: 2,
+    doubleChance: 0.22,
+    obstacleCount: 7,
+    movingObstacles: false,
+    scanDuration: 0.60,
+    scanConeAngle: 0.25, // ~14.3 deg
+    cruiseSpeed: 3.45,
+  },
+  hard: {
+    id: 'hard',
+    labelKey: 'diffHardShort',
+    breachInterval: [1.35, 2.05],
+    warnDuration: 0.88,
+    strikeDuration: 0.20,
+    holdDuration: 1.25,
+    retractDuration: 0.50,
+    penetration: 1.82,
+    maxConcurrent: 3,
+    doubleChance: 0.48,
+    obstacleCount: 13,
+    movingObstacles: true,
+    scanDuration: 0.70,
+    scanConeAngle: 0.21, // ~12 deg
+    cruiseSpeed: 3.85,
+  },
+};
+
+// 10 Official Kibo AR Targets spread across 36m hallway: Left Wall, Right Wall, Floor, Ceiling
+const TARGET_DEFS = [
+  { id: 1,  name: 'SAIBO',       tex: 'ARmarker1',  surface: 'left',    z: -3.4,  u: 1.15 },
+  { id: 2,  name: 'RYUTAI',      tex: 'ARmarker2',  surface: 'right',   z: -6.6,  u: 1.30 },
+  { id: 3,  name: 'MSPR_1',      tex: 'ARmarker3',  surface: 'floor',   z: -9.8,  u: -0.22 },
+  { id: 4,  name: 'MSPR_2',      tex: 'ARmarker4',  surface: 'ceiling', z: -13.0, u: 0.24 },
+  { id: 5,  name: 'RMS_Console', tex: 'ARmarker5',  surface: 'left',    z: -16.2, u: 0.86 },
+  { id: 6,  name: 'EPS1',        tex: 'ARmarker6',  surface: 'right',   z: -19.4, u: 1.44 },
+  { id: 7,  name: 'MELFI1',      tex: 'ARmarker7',  surface: 'floor',   z: -22.6, u: 0.26 },
+  { id: 8,  name: 'EPS2_2',      tex: 'ARmarker8',  surface: 'left',    z: -25.8, u: 1.42 },
+  { id: 9,  name: 'EPS2_1',      tex: 'ARmarker9',  surface: 'ceiling', z: -29.0, u: -0.24 },
+  { id: 10, name: 'ECLSS_TCS2',  tex: 'ARmarker10', surface: 'right',   z: -32.2, u: 0.94 },
+];
+
+// Preset KOZ obstacle box slots (medium uses first 7; hard uses all 13, some drifting)
+const OBSTACLE_SLOTS = [
+  { z: -5.2,  cx:  0.44, cy: 1.12, sx: 0.72, sy: 0.76, sz: 0.62, drift: [0, 0] },
+  { z: -8.6,  cx: -0.46, cy: 0.72, sx: 0.74, sy: 0.78, sz: 0.65, drift: [0.32, 0] },
+  { z: -12.0, cx:  0.38, cy: 1.56, sx: 0.76, sy: 0.72, sz: 0.64, drift: [0, 0.35] },
+  { z: -15.4, cx: -0.42, cy: 1.42, sx: 0.72, sy: 0.82, sz: 0.64, drift: [0.35, 0] },
+  { z: -20.8, cx:  0.44, cy: 0.74, sx: 0.76, sy: 0.76, sz: 0.66, drift: [0, 0.32] },
+  { z: -24.4, cx: -0.36, cy: 1.16, sx: 0.74, sy: 0.76, sz: 0.65, drift: [0.36, 0] },
+  { z: -30.4, cx:  0.42, cy: 1.28, sx: 0.76, sy: 0.82, sz: 0.66, drift: [0, 0.34] },
+  // Extra 6 boxes for Hard difficulty
+  { z: -7.2,  cx: -0.48, cy: 1.62, sx: 0.64, sy: 0.66, sz: 0.56, drift: [0.32, 0] },
+  { z: -10.8, cx:  0.48, cy: 0.68, sx: 0.66, sy: 0.68, sz: 0.56, drift: [0, 0.36] },
+  { z: -17.8, cx:  0.02, cy: 1.66, sx: 0.82, sy: 0.62, sz: 0.56, drift: [0.42, 0] },
+  { z: -22.2, cx: -0.50, cy: 1.54, sx: 0.66, sy: 0.70, sz: 0.58, drift: [0, 0.38] },
+  { z: -27.2, cx:  0.46, cy: 0.66, sx: 0.70, sy: 0.72, sz: 0.58, drift: [0.38, 0] },
+  { z: -33.6, cx: -0.44, cy: 1.08, sx: 0.72, sy: 0.84, sz: 0.58, drift: [0.32, 0.22] },
+];
+
+// ============================================================
+// PROCEDURAL RIVETED SPACE CABIN TEXTURES
+// ============================================================
+function createWallTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const g = c.getContext('2d');
+
+  // Base industrial gunmetal steel
+  const grad = g.createLinearGradient(0, 0, 512, 512);
+  grad.addColorStop(0, '#475569');
+  grad.addColorStop(0.5, '#3b485b');
+  grad.addColorStop(1, '#2b3646');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 512, 512);
+
+  // Subtle weathered smudges
+  for (let i = 0; i < 65; i++) {
+    g.fillStyle = `rgba(${12 + Math.random() * 25}, ${18 + Math.random() * 25}, ${28 + Math.random() * 25}, ${0.04 + Math.random() * 0.08})`;
+    g.fillRect(Math.random() * 512, Math.random() * 512, 24 + Math.random() * 90, 12 + Math.random() * 60);
+  }
+
+  // Panel borders (2x2 industrial riveted plates)
+  g.strokeStyle = '#18212f';
+  g.lineWidth = 6;
+  g.strokeRect(4, 4, 248, 248);
+  g.strokeRect(260, 4, 248, 248);
+  g.strokeRect(4, 260, 248, 248);
+  g.strokeRect(260, 260, 248, 248);
+
+  // Inner metallic highlight bevel
+  g.strokeStyle = 'rgba(203, 213, 225, 0.18)';
+  g.lineWidth = 2;
+  g.strokeRect(9, 9, 238, 238);
+  g.strokeRect(265, 9, 238, 238);
+  g.strokeRect(9, 265, 238, 238);
+  g.strokeRect(265, 265, 238, 238);
+
+  // Rivets along seams
+  const rivet = (x, y) => {
+    g.fillStyle = '#0f172a';
+    g.beginPath();
+    g.arc(x + 1, y + 1, 3.2, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#94a3b8';
+    g.beginPath();
+    g.arc(x, y, 2.7, 0, Math.PI * 2);
+    g.fill();
+  };
+
+  for (const ox of [0, 256]) {
+    for (const oy of [0, 256]) {
+      for (let k = 22; k <= 236; k += 30) {
+        rivet(ox + k, oy + 18);
+        rivet(ox + k, oy + 238);
+        rivet(ox + 18, oy + k);
+        rivet(ox + 238, oy + k);
+      }
+      // Subtle warning/rack stencil stripe
+      g.fillStyle = 'rgba(20, 184, 166, 0.22)';
+      g.fillRect(ox + 34, oy + 120, 188, 7);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 1);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+function createFloorTexture() {
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 512;
+  const g = c.getContext('2d');
+
+  g.fillStyle = '#253142';
+  g.fillRect(0, 0, 512, 512);
+
+  // Grating grid
+  g.strokeStyle = 'rgba(148, 163, 184, 0.22)';
+  g.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 32) {
+    g.beginPath();
+    g.moveTo(i, 0);
+    g.lineTo(i, 512);
+    g.stroke();
+    g.beginPath();
+    g.moveTo(0, i);
+    g.lineTo(512, i);
+    g.stroke();
+  }
+
+  // Centerline guide stripe leading to Airlock
+  g.fillStyle = 'rgba(20, 184, 166, 0.35)';
+  g.fillRect(242, 0, 28, 512);
+  g.fillStyle = 'rgba(56, 189, 248, 0.55)';
+  g.fillRect(252, 0, 8, 512);
+
+  // Floor panel divider
+  g.strokeStyle = '#0f172a';
+  g.lineWidth = 8;
+  g.strokeRect(4, 4, 504, 504);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(1, 16);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+// ============================================================
+// THREE.JS SCENE SETUP
+// ============================================================
+const container = document.getElementById('scene-container');
+const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.18;
+container.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x040b16);
+scene.fog = new THREE.FogExp2(0x061224, 0.036);
+
+const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.06, 65);
+scene.add(camera);
+
+// Lighting
+scene.add(new THREE.AmbientLight(0xcbd5e1, 0.85));
+scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 0.72));
+
+const playerHeadLight = new THREE.PointLight(0xe0f2fe, 1.35, 11, 1.6);
+scene.add(playerHeadLight);
+
+const beamSpotLight = new THREE.PointLight(0xfacc15, 2.2, 4.8, 1.8);
+scene.add(beamSpotLight);
+
+// ============================================================
+// GAME STATE
+// ============================================================
+const state = {
+  phase: 'menu', // 'menu' | 'playing' | 'dead' | 'win'
+  winReason: null, // 'all_targets' | 'airlock'
+  difficulty: 'easy',
+  elapsed: 0,
+  playerPos: new THREE.Vector3(0, 1.15, START_Z),
+  playerVel: new THREE.Vector3(0, 0, 0),
+  shake: 0,
+  bumpCooldown: 0,
+
+  // Controls
+  joyX: 0, // [-1, 1]
+  joyY: 0, // [-1, 1]
+  joyPointerId: null,
+  touchActive: false,
+  touchPointerId: null,
+  touchTargetX: 0,
+  touchTargetY: 1.15,
+  reverseHeld: false,
+  boostHeld: false,
+  keys: new Set(),
+
+  // Entities
+  targets: [],
+  scannedCount: 0,
+  obstacles: [],
+  obstacleGroup: new THREE.Group(),
+  breaches: [],
+  breachGroup: new THREE.Group(),
+  nextBreachTimer: 2.0,
+  airlockRing: null,
+
+  // Scanner beam meshes
+  beamGroup: null,
+  beamOuter: null,
+  beamInner: null,
+  beamReticle: null,
+};
+
+scene.add(state.obstacleGroup);
+scene.add(state.breachGroup);
+
+// ============================================================
+// BUILD 500% EXTENDED KIBO SPACE CABIN (36.0m)
+// ============================================================
+function buildSpaceCabin() {
+  const cabin = new THREE.Group();
+  const wallTex = createWallTexture();
+  const floorTex = createFloorTexture();
+
+  const wallMat = new THREE.MeshStandardMaterial({
+    map: wallTex,
+    roughness: 0.62,
+    metalness: 0.42,
+  });
+
+  const floorMat = new THREE.MeshStandardMaterial({
+    map: floorTex,
+    roughness: 0.58,
+    metalness: 0.48,
+  });
+
+  const ceilingMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    roughness: 0.65,
+    metalness: 0.35,
+  });
+
+  const ribMat = new THREE.MeshStandardMaterial({
+    color: 0x141d2b,
+    roughness: 0.5,
+    metalness: 0.6,
+  });
+
+  const railMat = new THREE.MeshStandardMaterial({
+    color: 0x3b82f6,
+    emissive: 0x1d4ed8,
+    emissiveIntensity: 0.25,
+    roughness: 0.35,
+    metalness: 0.5,
+  });
+
+  const ledStripMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+
+  // Left Wall (X = -CABIN_HALF_W)
+  const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(CABIN_LENGTH, CABIN_HEIGHT), wallMat);
+  leftWall.rotation.y = Math.PI / 2;
+  leftWall.position.set(-CABIN_HALF_W, CABIN_HEIGHT / 2, -CABIN_LENGTH / 2);
+  cabin.add(leftWall);
+
+  // Right Wall (X = +CABIN_HALF_W)
+  const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(CABIN_LENGTH, CABIN_HEIGHT), wallMat);
+  rightWall.rotation.y = -Math.PI / 2;
+  rightWall.position.set(CABIN_HALF_W, CABIN_HEIGHT / 2, -CABIN_LENGTH / 2);
+  cabin.add(rightWall);
+
+  // Floor (Y = 0)
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(CABIN_HALF_W * 2, CABIN_LENGTH), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(0, 0, -CABIN_LENGTH / 2);
+  cabin.add(floor);
+
+  // Ceiling (Y = CABIN_HEIGHT)
+  const ceiling = new THREE.Mesh(new THREE.PlaneGeometry(CABIN_HALF_W * 2, CABIN_LENGTH), ceilingMat);
+  ceiling.rotation.x = Math.PI / 2;
+  ceiling.position.set(0, CABIN_HEIGHT, -CABIN_LENGTH / 2);
+  cabin.add(ceiling);
+
+  // Structural ISPR rack ribs & overhead LED strips every 3.0m (12 bays!)
+  for (let z = -1.5; z >= -CABIN_LENGTH + 1.0; z -= 3.0) {
+    // Left & right vertical structural pillars
+    for (const sx of [-1, 1]) {
+      const pillar = new THREE.Mesh(new THREE.BoxGeometry(0.08, CABIN_HEIGHT, 0.14), ribMat);
+      pillar.position.set(sx * (CABIN_HALF_W - 0.03), CABIN_HEIGHT / 2, z);
+      cabin.add(pillar);
+    }
+    // Ceiling crossbeam
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(CABIN_HALF_W * 2, 0.09, 0.14), ribMat);
+    beam.position.set(0, CABIN_HEIGHT - 0.04, z);
+    cabin.add(beam);
+
+    // Overhead LED light fixture
+    const strip = new THREE.Mesh(new THREE.BoxGeometry(0.64, 0.03, 0.88), ledStripMat);
+    strip.position.set(0, CABIN_HEIGHT - 0.02, z - 1.5);
+    cabin.add(strip);
+  }
+
+  // Corridor ceiling accent lights (spaced point lights for depth)
+  for (let z = -4; z >= -34; z -= 7.5) {
+    const pt = new THREE.PointLight(0x93c5fd, 1.4, 9.5, 1.7);
+    pt.position.set(0, CABIN_HEIGHT - 0.25, z);
+    cabin.add(pt);
+  }
+
+  // Iconic Kibo Blue Handrails along both walls (upper & lower)
+  for (const sx of [-1, 1]) {
+    for (const ry of [0.34, 1.96]) {
+      const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.018, CABIN_LENGTH - 0.8, 10), railMat);
+      rail.rotation.x = Math.PI / 2;
+      rail.position.set(sx * (CABIN_HALF_W - 0.06), ry, -CABIN_LENGTH / 2);
+      cabin.add(rail);
+    }
+  }
+
+  // Bay 0 Back Closeout Wall (Z = 0)
+  const bay0 = new THREE.Mesh(
+    new THREE.PlaneGeometry(CABIN_HALF_W * 2, CABIN_HEIGHT),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.4 })
+  );
+  bay0.position.set(0, CABIN_HEIGHT / 2, 0);
+  bay0.rotation.y = Math.PI;
+  cabin.add(bay0);
+
+  // ========================================================
+  // AIRLOCK END WALL (Z = -36.0m)
+  // ========================================================
+  const airlockWall = new THREE.Mesh(
+    new THREE.PlaneGeometry(CABIN_HALF_W * 2, CABIN_HEIGHT),
+    new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5, metalness: 0.55 })
+  );
+  airlockWall.position.set(0, CABIN_HEIGHT / 2, AIRLOCK_Z);
+  cabin.add(airlockWall);
+
+  // Circular Airlock Hatch Door
+  const hatchDoor = new THREE.Mesh(
+    new THREE.CircleGeometry(0.76, 40),
+    new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.35, metalness: 0.75 })
+  );
+  hatchDoor.position.set(0, CABIN_HEIGHT / 2, AIRLOCK_Z + 0.02);
+  cabin.add(hatchDoor);
+
+  // Heavy Hatch Rim
+  const hatchFrame = new THREE.Mesh(
+    new THREE.TorusGeometry(0.78, 0.075, 16, 48),
+    new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.4, metalness: 0.7 })
+  );
+  hatchFrame.position.set(0, CABIN_HEIGHT / 2, AIRLOCK_Z + 0.04);
+  cabin.add(hatchFrame);
+
+  // Glowing Animated Emerald/Cyan Airlock Beacon Ring
+  const airlockRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.62, 0.032, 12, 48),
+    new THREE.MeshBasicMaterial({ color: 0x22c55e })
+  );
+  airlockRing.position.set(0, CABIN_HEIGHT / 2, AIRLOCK_Z + 0.06);
+  cabin.add(airlockRing);
+  state.airlockRing = airlockRing;
+
+  // Airlock EXIT Sign Canvas
+  const signCanvas = document.createElement('canvas');
+  signCanvas.width = 512;
+  signCanvas.height = 128;
+  const sg = signCanvas.getContext('2d');
+  sg.fillStyle = '#052e16';
+  sg.fillRect(0, 0, 512, 128);
+  sg.strokeStyle = '#4ade80';
+  sg.lineWidth = 8;
+  sg.strokeRect(6, 6, 500, 116);
+  sg.fillStyle = '#bbf7d0';
+  sg.font = 'bold 54px sans-serif';
+  sg.textAlign = 'center';
+  sg.textBaseline = 'middle';
+  sg.fillText('AIRLOCK · EXIT', 256, 66);
+  const signTex = new THREE.CanvasTexture(signCanvas);
+  signTex.colorSpace = THREE.SRGBColorSpace;
+  const signMesh = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.18, 0.30),
+    new THREE.MeshBasicMaterial({ map: signTex })
+  );
+  signMesh.position.set(0, CABIN_HEIGHT - 0.24, AIRLOCK_Z + 0.05);
+  cabin.add(signMesh);
+
+  // Green beacon light at Airlock
+  const airlockLight = new THREE.PointLight(0x22c55e, 3.2, 11, 1.4);
+  airlockLight.position.set(0, CABIN_HEIGHT / 2, AIRLOCK_Z + 1.0);
+  cabin.add(airlockLight);
+
+  scene.add(cabin);
+}
+
+// ============================================================
+// BUILD 10 OFFICIAL AR TARGETS (Walls, Floor, Ceiling)
+// ============================================================
+function buildTargets() {
+  const loader = new THREE.TextureLoader();
+  const track = document.getElementById('corridor-track');
+  const dotsHost = document.getElementById('target-dots');
+  dotsHost.innerHTML = '';
+
+  for (const def of TARGET_DEFS) {
+    const group = new THREE.Group();
+    const normal = new THREE.Vector3();
+
+    if (def.surface === 'left') {
+      group.position.set(-CABIN_HALF_W + 0.018, def.u, def.z);
+      group.rotation.y = Math.PI / 2;
+      normal.set(1, 0, 0);
+    } else if (def.surface === 'right') {
+      group.position.set(CABIN_HALF_W - 0.018, def.u, def.z);
+      group.rotation.y = -Math.PI / 2;
+      normal.set(-1, 0, 0);
+    } else if (def.surface === 'floor') {
+      group.position.set(def.u, 0.018, def.z);
+      group.rotation.x = -Math.PI / 2;
+      normal.set(0, 1, 0);
+    } else {
+      group.position.set(def.u, CABIN_HEIGHT - 0.018, def.z);
+      group.rotation.x = Math.PI / 2;
+      normal.set(0, -1, 0);
+    }
+
+    // Dark backing plate
+    const frame = new THREE.Mesh(
+      new THREE.BoxGeometry(0.46, 0.46, 0.018),
+      new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.45, metalness: 0.5 })
+    );
+    frame.position.z = -0.009;
+    group.add(frame);
+
+    // Official AR Marker Texture
+    const tex = loader.load(`./assets/textures/${def.tex}.png`);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const arPlane = new THREE.Mesh(
+      new THREE.PlaneGeometry(0.38, 0.38),
+      new THREE.MeshStandardMaterial({ map: tex, roughness: 0.4, emissive: 0x1e293b, emissiveIntensity: 0.28 })
+    );
+    arPlane.position.z = 0.004;
+    group.add(arPlane);
+
+    // Kibo Score Band Rings
+    const bandColors = [0x38bdf8, 0xf59e0b, 0x22c55e];
+    const bandRadii = [0.42, 0.34, 0.26];
+    const bandMeshes = [];
+    bandRadii.forEach((rad, i) => {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(rad - 0.014, rad, 36),
+        new THREE.MeshBasicMaterial({
+          color: bandColors[i],
+          transparent: true,
+          opacity: 0.65,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      ring.position.z = 0.008;
+      group.add(ring);
+      bandMeshes.push(ring);
+    });
+
+    // Outer pulsing beacon square border (yellow -> turns bright green on scan)
+    const beaconMat = new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+    });
+    const beacon = new THREE.Mesh(new THREE.RingGeometry(0.45, 0.49, 4), beaconMat);
+    beacon.rotation.z = Math.PI / 4;
+    beacon.position.z = 0.012;
+    group.add(beacon);
+
+    // Progress Ring (scales from 0 -> 1 as beam scans)
+    const progMat = new THREE.MeshBasicMaterial({
+      color: 0xfef08a,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+    });
+    const progRing = new THREE.Mesh(new THREE.RingGeometry(0.18, 0.24, 32), progMat);
+    progRing.position.z = 0.016;
+    progRing.scale.set(0.001, 0.001, 1);
+    progRing.visible = false;
+    group.add(progRing);
+
+    scene.add(group);
+
+    // HUD Mini-map corridor tick
+    const pct = (Math.abs(def.z) / CABIN_LENGTH) * 100;
+    const mapDot = document.createElement('div');
+    mapDot.className = 'corridor-marker';
+    mapDot.style.left = `${pct.toFixed(1)}%`;
+    track.appendChild(mapDot);
+
+    // Top HUD Target status dot
+    const hudDot = document.createElement('span');
+    hudDot.className = 't-dot';
+    hudDot.title = `#${def.id} ${def.name}`;
+    dotsHost.appendChild(hudDot);
+
+    state.targets.push({
+      def,
+      group,
+      pos: group.position.clone(),
+      normal,
+      beacon,
+      beaconMat,
+      progRing,
+      progMat,
+      bandMeshes,
+      mapDot,
+      hudDot,
+      scanProgress: 0,
+      scanned: false,
+    });
+  }
+}
+
+// ============================================================
+// BUILD YELLOW SCANNER BEAM (matching Kibo 3D Demo)
+// ============================================================
+function buildYellowScanBeam() {
+  const beamGroup = new THREE.Group();
+
+  // Unit-length cone pointing along +Z from origin (apex at z=0, open base at z=+1)
+  const outerGeo = new THREE.ConeGeometry(1.0, 1.0, 28, 1, true);
+  // Default ConeGeometry has apex at y=+0.5, base at y=-0.5.
+  // Rotate so apex is at z=0 and base is at z=+1!
+  outerGeo.rotateX(-Math.PI / 2);
+  outerGeo.translate(0, 0, 0.5);
+
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: 0xfacc15,
+    transparent: true,
+    opacity: 0.22,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beamOuter = new THREE.Mesh(outerGeo, outerMat);
+  beamGroup.add(beamOuter);
+
+  const innerMat = new THREE.MeshBasicMaterial({
+    color: 0xfef08a,
+    transparent: true,
+    opacity: 0.34,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+  });
+  const beamInner = new THREE.Mesh(outerGeo, innerMat);
+  beamGroup.add(beamInner);
+
+  scene.add(beamGroup);
+
+  // Projected Yellow Scan-Scope Ring on Wall/Floor/Ceiling
+  const reticleGroup = new THREE.Group();
+  const rOuter = new THREE.Mesh(
+    new THREE.RingGeometry(0.24, 0.29, 36),
+    new THREE.MeshBasicMaterial({
+      color: 0xfde047,
+      transparent: true,
+      opacity: 0.92,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  const rDisc = new THREE.Mesh(
+    new THREE.CircleGeometry(0.24, 32),
+    new THREE.MeshBasicMaterial({
+      color: 0xfacc15,
+      transparent: true,
+      opacity: 0.16,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    })
+  );
+  const rCenter = new THREE.Mesh(
+    new THREE.RingGeometry(0.03, 0.055, 20),
+    new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.9,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  reticleGroup.add(rOuter, rDisc, rCenter);
+  scene.add(reticleGroup);
+
+  state.beamGroup = beamGroup;
+  state.beamOuter = beamOuter;
+  state.beamInner = beamInner;
+  state.beamReticle = reticleGroup;
+}
+
+// ============================================================
+// BUILD KOZ OBSTACLE BOXES (Medium & Hard Difficulties)
+// ============================================================
+function rebuildObstacles() {
+  state.obstacleGroup.clear();
+  state.obstacles = [];
+
+  const diff = DIFFICULTIES[state.difficulty];
+  const count = diff.obstacleCount;
+  if (count <= 0) return;
+
+  for (let i = 0; i < count; i++) {
+    const slot = OBSTACLE_SLOTS[i];
+    const geo = new THREE.BoxGeometry(slot.sx, slot.sy, slot.sz);
+
+    const group = new THREE.Group();
+    group.position.set(slot.cx, slot.cy, slot.z);
+
+    // Translucent red KOZ volume (matching Dijkstra Kibo demo)
+    const fill = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({
+        color: 0xef4444,
+        emissive: 0x991b1b,
+        emissiveIntensity: 0.45,
+        transparent: true,
+        opacity: 0.34,
+        roughness: 0.35,
+      })
+    );
+    group.add(fill);
+
+    // Crisp bright coral-red wireframe edges
+    const edges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(geo),
+      new THREE.LineBasicMaterial({ color: 0xfca5a5, transparent: true, opacity: 0.92 })
+    );
+    group.add(edges);
+
+    // Inner diagonal hazard core bar
+    const inner = new THREE.Mesh(
+      new THREE.BoxGeometry(slot.sx * 0.52, slot.sy * 0.52, slot.sz * 0.52),
+      new THREE.MeshBasicMaterial({ color: 0xdc2626, wireframe: true, transparent: true, opacity: 0.45 })
+    );
+    group.add(inner);
+
+    state.obstacleGroup.add(group);
+    state.obstacles.push({
+      group,
+      baseX: slot.cx,
+      baseY: slot.cy,
+      z: slot.z,
+      halfX: slot.sx / 2,
+      halfY: slot.sy / 2,
+      halfZ: slot.sz / 2,
+      driftX: diff.movingObstacles ? slot.drift[0] : 0,
+      driftY: diff.movingObstacles ? slot.drift[1] : 0,
+      phase: i * 1.15,
+    });
+  }
+}
+
+// ============================================================
+// ALIEN DARK-GREEN PYRAMID UFO BREACH SYSTEM
+// ============================================================
+const alienGreenMat = new THREE.MeshStandardMaterial({
+  color: 0x15803d,
+  emissive: 0x064e3b,
+  emissiveIntensity: 0.72,
+  roughness: 0.28,
+  metalness: 0.58,
+  flatShading: true,
+});
+
+const alienTipGlowMat = new THREE.MeshBasicMaterial({
+  color: 0xe879f9,
+  transparent: true,
+  opacity: 0.92,
+});
+
+const tornMetalMat = new THREE.MeshStandardMaterial({
+  color: 0x475569,
+  roughness: 0.55,
+  metalness: 0.72,
+  side: THREE.DoubleSide,
+});
+
+function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) {
+  const root = new THREE.Group();
+  root.position.copy(wallPos);
+
+  // Align local +Z with inwardNormal
+  const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), inwardNormal);
+  root.quaternion.copy(quat);
+
+  // 1. Telegraph Warning Ring (pulsing green/purple energy crack on wall)
+  const warnMat = new THREE.MeshBasicMaterial({
+    color: 0x4ade80,
+    transparent: true,
+    opacity: 0.9,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+  const warnRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 28), warnMat);
+  warnRing.position.z = 0.025;
+  root.add(warnRing);
+
+  const warnInner = new THREE.Mesh(
+    new THREE.CircleGeometry(0.42, 24),
+    new THREE.MeshBasicMaterial({
+      color: 0xa21caf,
+      transparent: true,
+      opacity: 0.28,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    })
+  );
+  warnInner.position.z = 0.02;
+  root.add(warnInner);
+
+  // 2. Torn Cabin Wall Breach Group (appears when pyramid breaks through!)
+  const tearGroup = new THREE.Group();
+  tearGroup.visible = false;
+
+  const voidHole = new THREE.Mesh(
+    new THREE.CircleGeometry(0.64, 24),
+    new THREE.MeshBasicMaterial({ color: 0x020617 })
+  );
+  voidHole.position.z = 0.018;
+  tearGroup.add(voidHole);
+
+  // 10 jagged bent metal shards peeled inward into the cabin
+  for (let i = 0; i < 10; i++) {
+    const angle = (i / 10) * Math.PI * 2 + (Math.random() - 0.5) * 0.22;
+    const shard = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.34, 3), tornMetalMat);
+    const r = 0.56;
+    shard.position.set(Math.cos(angle) * r, Math.sin(angle) * r, 0.10);
+    shard.rotation.z = angle - Math.PI / 2;
+    shard.rotation.x = 0.72 + Math.random() * 0.35;
+    tearGroup.add(shard);
+  }
+  root.add(tearGroup);
+
+  // 3. Mystery Dark-Green Octahedron/Bipyramid UFO Tip (matches concept art!)
+  const pyramidGroup = new THREE.Group();
+  pyramidGroup.visible = false;
+
+  const frontLen = 1.95;
+  const baseRad = 0.66;
+
+  // Sharp stabbing front square pyramid (apex at +frontLen, base at 0)
+  const frontGeo = new THREE.ConeGeometry(baseRad, frontLen, 4, 1);
+  frontGeo.rotateX(Math.PI / 2); // apex now points +Z
+  frontGeo.translate(0, 0, frontLen / 2);
+  const frontMesh = new THREE.Mesh(frontGeo, alienGreenMat);
+  pyramidGroup.add(frontMesh);
+
+  // Purple-magenta luminous edge seams (iconic purple ridge from the artwork!)
+  const frontEdges = new THREE.LineSegments(
+    new THREE.EdgesGeometry(frontGeo),
+    new THREE.LineBasicMaterial({ color: 0xd946ef, transparent: true, opacity: 0.95 })
+  );
+  pyramidGroup.add(frontEdges);
+
+  // Rear half of the bipyramid extending behind the breach hole
+  const backGeo = new THREE.ConeGeometry(baseRad, 1.15, 4, 1);
+  backGeo.rotateX(-Math.PI / 2);
+  backGeo.translate(0, 0, -0.575);
+  const backMesh = new THREE.Mesh(backGeo, alienGreenMat);
+  pyramidGroup.add(backMesh);
+
+  // Razor glowing tip accent
+  const tipAccent = new THREE.Mesh(new THREE.OctahedronGeometry(0.065, 0), alienTipGlowMat);
+  tipAccent.position.set(0, 0, frontLen);
+  pyramidGroup.add(tipAccent);
+
+  // Eerie green/purple alien glow light
+  const ufoLight = new THREE.PointLight(0x22c55e, 3.0, 7.5, 1.6);
+  ufoLight.position.set(0, 0, frontLen * 0.72);
+  pyramidGroup.add(ufoLight);
+
+  // Start hidden behind wall so tip is at z=0 when offset = -frontLen
+  pyramidGroup.position.z = -frontLen;
+  root.add(pyramidGroup);
+
+  // 4. Flying Metallic Sparks / Debris Particles
+  const debrisList = [];
+  const sparkMat = new THREE.MeshBasicMaterial({ color: 0x86efac });
+  for (let i = 0; i < 14; i++) {
+    const p = new THREE.Mesh(new THREE.BoxGeometry(0.045, 0.045, 0.09), i % 3 === 0 ? alienTipGlowMat : sparkMat);
+    p.visible = false;
+    root.add(p);
+    debrisList.push({
+      mesh: p,
+      vel: new THREE.Vector3((Math.random() - 0.5) * 2.4, (Math.random() - 0.5) * 2.4, 1.8 + Math.random() * 2.8),
+    });
+  }
+
+  state.breachGroup.add(root);
+
+  return {
+    root,
+    wallSide,
+    wallPos: wallPos.clone(),
+    normal: inwardNormal.clone(),
+    warnRing,
+    warnInner,
+    warnMat,
+    tearGroup,
+    pyramidGroup,
+    debrisList,
+    frontLen,
+    baseRad,
+    penetration,
+    currentDepth: 0,
+    phase: 'telegraph', // telegraph -> strike -> hold -> retract -> done
+    timer: 0,
+    warnDuration: diff.warnDuration,
+    strikeDuration: diff.strikeDuration,
+    holdDuration: diff.holdDuration,
+    retractDuration: diff.retractDuration,
+    struckSoundPlayed: false,
+  };
+}
+
+function spawnAlienBreach(forcedSide = null) {
+  const diff = DIFFICULTIES[state.difficulty];
+  if (state.breaches.length >= diff.maxConcurrent) return;
+
+  // Choose wall side (weighted slightly toward left/right like reference image, plus ceiling/floor!)
+  const sides = ['left', 'right', 'left', 'right', 'ceiling', 'floor'];
+  const side = forcedSide || sides[Math.floor(Math.random() * sides.length)];
+
+  // Spawn ahead of player so it's always dramatically visible in fixed FPP view!
+  const leadDist = 2.6 + Math.random() * 5.0;
+  let z = state.playerPos.z - leadDist;
+  if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
+  if (z > -2.0) z = -2.4;
+
+  // Aim near player's lane with fair variation so dodging is thrilling & readable
+  const wallPos = new THREE.Vector3();
+  const normal = new THREE.Vector3();
+
+  if (side === 'left') {
+    const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+    wallPos.set(-CABIN_HALF_W, y, z);
+    normal.set(1, 0, 0);
+  } else if (side === 'right') {
+    const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+    wallPos.set(CABIN_HALF_W, y, z);
+    normal.set(-1, 0, 0);
+  } else if (side === 'ceiling') {
+    const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+    wallPos.set(x, CABIN_HEIGHT, z);
+    normal.set(0, -1, 0);
+  } else {
+    const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+    wallPos.set(x, 0, z);
+    normal.set(0, 1, 0);
+  }
+
+  const breach = createBreachObject(side, wallPos, normal, diff.penetration, diff);
+  state.breaches.push(breach);
+  sound.playWarning();
+}
+
+function updateBreaches(dt) {
+  const diff = DIFFICULTIES[state.difficulty];
+  state.nextBreachTimer -= dt;
+
+  if (state.nextBreachTimer <= 0 && state.playerPos.z > AIRLOCK_Z + 2.8) {
+    spawnAlienBreach();
+    if (Math.random() < diff.doubleChance && state.breaches.length < diff.maxConcurrent) {
+      // Twin staggered breach from an opposite/adjacent wall!
+      const lastSide = state.breaches[state.breaches.length - 1]?.wallSide;
+      const opposite = lastSide === 'left' ? 'right' : lastSide === 'right' ? 'left' : lastSide === 'ceiling' ? 'floor' : 'ceiling';
+      spawnAlienBreach(opposite);
+    }
+    const [minI, maxI] = diff.breachInterval;
+    state.nextBreachTimer = minI + Math.random() * (maxI - minI);
+  }
+
+  let activeWarnSide = null;
+
+  for (let i = state.breaches.length - 1; i >= 0; i--) {
+    const b = state.breaches[i];
+    b.timer += dt;
+
+    if (b.phase === 'telegraph') {
+      const p = Math.min(1, b.timer / b.warnDuration);
+      const pulse = 0.65 + 0.35 * Math.sin(b.timer * 24);
+      b.warnRing.scale.setScalar(1.3 - p * 0.42);
+      b.warnMat.color.setHex(pulse > 0.8 ? 0xe879f9 : 0x4ade80);
+      b.warnMat.opacity = 0.45 + 0.55 * pulse;
+      b.warnInner.material.opacity = 0.12 + p * 0.45;
+      activeWarnSide = b.wallSide;
+
+      if (b.timer >= b.warnDuration) {
+        b.phase = 'strike';
+        b.timer = 0;
+        b.warnRing.visible = false;
+        b.warnInner.visible = false;
+        b.tearGroup.visible = true;
+        b.pyramidGroup.visible = true;
+        // Launch sparks
+        for (const d of b.debrisList) {
+          d.mesh.visible = true;
+          d.mesh.position.set((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, 0.05);
+        }
+        sound.playBreach();
+        triggerFlash('breach', 220);
+        state.shake = Math.max(state.shake, 0.14);
+      }
+    } else if (b.phase === 'strike') {
+      const p = Math.min(1, b.timer / b.strikeDuration);
+      const eased = 1 - Math.pow(1 - p, 3);
+      b.currentDepth = eased * b.penetration;
+      b.pyramidGroup.position.z = -b.frontLen + b.currentDepth;
+      b.pyramidGroup.rotation.z = p * 0.4;
+
+      if (b.timer >= b.strikeDuration) {
+        b.phase = 'hold';
+        b.timer = 0;
+      }
+    } else if (b.phase === 'hold') {
+      // Menacing slight vibration while holding inside cabin
+      b.currentDepth = b.penetration + Math.sin(b.timer * 22) * 0.03;
+      b.pyramidGroup.position.z = -b.frontLen + b.currentDepth;
+      b.pyramidGroup.rotation.z += dt * 0.45;
+
+      if (b.timer >= b.holdDuration) {
+        b.phase = 'retract';
+        b.timer = 0;
+      }
+    } else if (b.phase === 'retract') {
+      const p = Math.min(1, b.timer / b.retractDuration);
+      b.currentDepth = (1 - p) * b.penetration;
+      b.pyramidGroup.position.z = -b.frontLen + b.currentDepth;
+
+      if (b.timer >= b.retractDuration) {
+        b.phase = 'done';
+      }
+    }
+
+    // Update flying debris particles
+    if (b.phase !== 'telegraph') {
+      for (const d of b.debrisList) {
+        if (!d.mesh.visible) continue;
+        d.mesh.position.addScaledVector(d.vel, dt);
+        d.mesh.rotation.x += dt * 6;
+        d.mesh.rotation.y += dt * 5;
+        d.mesh.scale.multiplyScalar(Math.max(0.01, 1 - dt * 1.4));
+        if (d.mesh.scale.x < 0.08) d.mesh.visible = false;
+      }
+    }
+
+    // Check lethal stabbing collision while protruding
+    if (b.currentDepth > 0.16 && state.phase === 'playing') {
+      if (checkPyramidStab(b)) {
+        triggerDeath();
+        return;
+      }
+    }
+
+    if (b.phase === 'done') {
+      state.breachGroup.remove(b.root);
+      state.breaches.splice(i, 1);
+    }
+  }
+
+  // Update HUD directional breach warning banner
+  const banner = document.getElementById('breach-banner');
+  if (activeWarnSide) {
+    const keyMap = { left: 'warnLeft', right: 'warnRight', ceiling: 'warnTop', floor: 'warnBottom' };
+    banner.textContent = t(keyMap[activeWarnSide] || 'warnBreach');
+    banner.classList.add('show');
+  } else {
+    banner.classList.remove('show');
+  }
+}
+
+function checkPyramidStab(b) {
+  // Segment from wallPos (base inside wall) to tipPos = wallPos + normal * currentDepth
+  const tipPos = b.wallPos.clone().addScaledVector(b.normal, b.currentDepth);
+  const seg = tipPos.clone().sub(b.wallPos);
+  const segLenSq = seg.lengthSq();
+  if (segLenSq < 1e-5) return false;
+
+  const toPlayer = state.playerPos.clone().sub(b.wallPos);
+  const param = THREE.MathUtils.clamp(toPlayer.dot(seg) / segLenSq, 0, 1);
+  const closest = b.wallPos.clone().addScaledVector(seg, param);
+  const dist = state.playerPos.distanceTo(closest);
+
+  // Distance along cone from the tip (0 at tip, frontLen at base)
+  const distFromTip = (1 - param) * b.currentDepth;
+  const coneFrac = THREE.MathUtils.clamp(distFromTip / b.frontLen, 0, 1);
+  // Tapered radius of the dark green pyramid (razor tip ~0.06m widening toward base)
+  const pyramidRadius = 0.055 + coneFrac * (b.baseRad * 0.68);
+
+  return dist < pyramidRadius + PLAYER_RADIUS * 0.82;
+}
+
+// ============================================================
+// OBSTACLE UPDATES & COLLISION RESOLUTION
+// ============================================================
+function updateObstacles(dt) {
+  for (const ob of state.obstacles) {
+    if (ob.driftX !== 0 || ob.driftY !== 0) {
+      ob.phase += dt * 1.15;
+      const nx = ob.baseX + Math.sin(ob.phase) * ob.driftX;
+      const ny = ob.baseY + Math.cos(ob.phase * 0.85) * ob.driftY;
+      ob.group.position.x = THREE.MathUtils.clamp(nx, -CABIN_HALF_W + ob.halfX + 0.06, CABIN_HALF_W - ob.halfX - 0.06);
+      ob.group.position.y = THREE.MathUtils.clamp(ny, ob.halfY + 0.06, CABIN_HEIGHT - ob.halfY - 0.06);
+    }
+
+    // Sphere vs AABB push-out collision
+    const cx = ob.group.position.x;
+    const cy = ob.group.position.y;
+    const cz = ob.group.position.z;
+
+    const closestX = THREE.MathUtils.clamp(state.playerPos.x, cx - ob.halfX, cx + ob.halfX);
+    const closestY = THREE.MathUtils.clamp(state.playerPos.y, cy - ob.halfY, cy + ob.halfY);
+    const closestZ = THREE.MathUtils.clamp(state.playerPos.z, cz - ob.halfZ, cz + ob.halfZ);
+
+    const dx = state.playerPos.x - closestX;
+    const dy = state.playerPos.y - closestY;
+    const dz = state.playerPos.z - closestZ;
+    const distSq = dx * dx + dy * dy + dz * dz;
+
+    if (distSq < PLAYER_RADIUS * PLAYER_RADIUS) {
+      const dist = Math.sqrt(distSq) || 0.001;
+      const push = PLAYER_RADIUS - dist;
+      state.playerPos.x += (dx / dist) * push;
+      state.playerPos.y += (dy / dist) * push;
+      state.playerPos.z += (dz / dist) * push;
+
+      // Dampen velocity along collision normal
+      if (state.bumpCooldown <= 0) {
+        sound.playBump();
+        triggerFlash('bump', 160);
+        showToast(t('koBumpToast'), true);
+        state.shake = Math.max(state.shake, 0.07);
+        state.bumpCooldown = 0.45;
+      }
+    }
+  }
+}
+
+// ============================================================
+// YELLOW SCANNER BEAM RAYCAST & TARGET SCANNING
+// ============================================================
+function rayIntersectsBox(origin, dir, boxCenter, hx, hy, hz, maxT) {
+  let tmin = 0.0;
+  let tmax = maxT;
+  const dims = [
+    [origin.x, dir.x, boxCenter.x - hx, boxCenter.x + hx],
+    [origin.y, dir.y, boxCenter.y - hy, boxCenter.y + hy],
+    [origin.z, dir.z, boxCenter.z - hz, boxCenter.z + hz],
+  ];
+  for (const [o, d, bmin, bmax] of dims) {
+    if (Math.abs(d) < 1e-6) {
+      if (o < bmin || o > bmax) return null;
+    } else {
+      let t1 = (bmin - o) / d;
+      let t2 = (bmax - o) / d;
+      if (t1 > t2) [t1, t2] = [t2, t1];
+      tmin = Math.max(tmin, t1);
+      tmax = Math.min(tmax, t2);
+      if (tmin > tmax) return null;
+    }
+  }
+  return tmin > 0 ? tmin : null;
+}
+
+function updateScannerBeam(dt) {
+  const diff = DIFFICULTIES[state.difficulty];
+
+  // Keyboard arrow fallback for aiming joystick
+  const arrowSpeed = 2.6;
+  let keyAimActive = false;
+  if (state.keys.has('ArrowLeft'))  { state.joyX = Math.max(-1, state.joyX - arrowSpeed * dt); keyAimActive = true; }
+  if (state.keys.has('ArrowRight')) { state.joyX = Math.min( 1, state.joyX + arrowSpeed * dt); keyAimActive = true; }
+  if (state.keys.has('ArrowUp'))    { state.joyY = Math.max(-1, state.joyY - arrowSpeed * dt); keyAimActive = true; }
+  if (state.keys.has('ArrowDown'))  { state.joyY = Math.min( 1, state.joyY + arrowSpeed * dt); keyAimActive = true; }
+
+  // Gently spring joystick back toward center only if neither touch joystick nor arrow keys active
+  if (state.joyPointerId === null && !keyAimActive) {
+    const decay = Math.exp(-5.5 * dt);
+    state.joyX *= decay;
+    state.joyY *= decay;
+    if (Math.abs(state.joyX) < 0.005) state.joyX = 0;
+    if (Math.abs(state.joyY) < 0.005) state.joyY = 0;
+    updateJoystickKnobVisual();
+  } else if (keyAimActive) {
+    updateJoystickKnobVisual();
+  }
+
+  // Beam origin slightly below Int-Ball2's optical sensor so the cone is clearly visible in FPP
+  const origin = new THREE.Vector3(
+    state.playerPos.x,
+    state.playerPos.y - 0.14,
+    state.playerPos.z - 0.14
+  );
+
+  // Aim direction controlled by left joystick (sweeps across left wall, right wall, floor & ceiling!)
+  const dir = new THREE.Vector3(
+    state.joyX * 1.65,
+    -state.joyY * 1.55,
+    -1.0
+  ).normalize();
+
+  // Compute intersection with cabin walls/floor/ceiling/airlock
+  let bestT = 7.2;
+  const hitNormal = new THREE.Vector3(0, 0, 1);
+
+  if (dir.x < -1e-4) {
+    const tW = (-CABIN_HALF_W - origin.x) / dir.x;
+    if (tW > 0.05 && tW < bestT) { bestT = tW; hitNormal.set(1, 0, 0); }
+  } else if (dir.x > 1e-4) {
+    const tW = (CABIN_HALF_W - origin.x) / dir.x;
+    if (tW > 0.05 && tW < bestT) { bestT = tW; hitNormal.set(-1, 0, 0); }
+  }
+  if (dir.y < -1e-4) {
+    const tF = (0 - origin.y) / dir.y;
+    if (tF > 0.05 && tF < bestT) { bestT = tF; hitNormal.set(0, 1, 0); }
+  } else if (dir.y > 1e-4) {
+    const tC = (CABIN_HEIGHT - origin.y) / dir.y;
+    if (tC > 0.05 && tC < bestT) { bestT = tC; hitNormal.set(0, -1, 0); }
+  }
+  if (dir.z < -1e-4) {
+    const tA = (AIRLOCK_Z - origin.z) / dir.z;
+    if (tA > 0.05 && tA < bestT) { bestT = tA; hitNormal.set(0, 0, 1); }
+  }
+
+  // Also stop beam if blocked by a KOZ obstacle box
+  for (const ob of state.obstacles) {
+    const tOb = rayIntersectsBox(origin, dir, ob.group.position, ob.halfX, ob.halfY, ob.halfZ, bestT);
+    if (tOb !== null && tOb < bestT) {
+      bestT = tOb;
+      hitNormal.set(0, 0, 1);
+    }
+  }
+
+  const hitPoint = origin.clone().addScaledVector(dir, bestT);
+
+  // Orient & scale the yellow scan cone beam smoothly toward hitPoint (no antiparallel flip)
+  state.beamGroup.position.copy(origin);
+  state.beamGroup.lookAt(hitPoint);
+
+  const coneRadius = Math.max(0.18, bestT * Math.tan(diff.scanConeAngle * 0.72));
+  state.beamOuter.scale.set(coneRadius, coneRadius, bestT);
+  state.beamInner.scale.set(coneRadius * 0.45, coneRadius * 0.45, bestT);
+
+  // Position yellow projected scan reticle on hit surface
+  state.beamReticle.position.copy(hitPoint).addScaledVector(hitNormal, 0.025);
+  state.beamReticle.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hitNormal);
+  const retScale = THREE.MathUtils.clamp(coneRadius / 0.28, 0.55, 1.85);
+  state.beamReticle.scale.setScalar(retScale);
+
+  beamSpotLight.position.copy(hitPoint).addScaledVector(hitNormal, 0.35);
+
+  // Check if the yellow scan scope hits any unscanned target!
+  let lockedTarget = null;
+  let bestAngle = diff.scanConeAngle;
+
+  for (const target of state.targets) {
+    // Animate beacon pulse
+    if (!target.scanned) {
+      const pulse = 0.65 + 0.35 * Math.sin(state.elapsed * 5 + target.def.id);
+      target.beaconMat.opacity = pulse;
+      target.beacon.scale.setScalar(0.96 + 0.08 * pulse);
+    }
+
+    if (target.scanned || state.phase !== 'playing') continue;
+
+    const toT = target.pos.clone().sub(origin);
+    const dist = toT.length();
+    if (dist > 6.4 || dist < 0.15) continue;
+
+    // Only scan targets in front of or alongside Ball2
+    if (target.pos.z > state.playerPos.z + 0.35) continue;
+
+    const toDir = toT.clone().divideScalar(dist);
+    const angle = Math.acos(THREE.MathUtils.clamp(dir.dot(toDir), -1, 1));
+
+    if (angle < bestAngle) {
+      // Verify no KOZ obstacle blocks line-of-sight to this target
+      let blocked = false;
+      for (const ob of state.obstacles) {
+        const tOb = rayIntersectsBox(origin, toDir, ob.group.position, ob.halfX, ob.halfY, ob.halfZ, dist - 0.1);
+        if (tOb !== null) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) {
+        bestAngle = angle;
+        lockedTarget = target;
+      }
+    }
+  }
+
+  const scanHud = document.getElementById('scan-hud');
+  const scanLabel = document.getElementById('scan-hud-label');
+  const scanFill = document.getElementById('scan-bar-fill');
+
+  if (lockedTarget && state.phase === 'playing') {
+    lockedTarget.scanProgress = Math.min(1, lockedTarget.scanProgress + dt / diff.scanDuration);
+    lockedTarget.progRing.visible = true;
+    const s = 0.4 + lockedTarget.scanProgress * 0.9;
+    lockedTarget.progRing.scale.set(s, s, 1);
+
+    // Brighten yellow beam on active lock!
+    state.beamOuter.material.opacity = 0.38;
+    state.beamInner.material.opacity = 0.56;
+    beamSpotLight.intensity = 3.6;
+
+    sound.updateScanHum(true, lockedTarget.scanProgress);
+
+    scanHud.classList.add('active');
+    scanLabel.textContent = `${t('scanLock')} #${lockedTarget.def.id} ${lockedTarget.def.name} (${Math.round(lockedTarget.scanProgress * 100)}%)`;
+    scanFill.style.width = `${Math.round(lockedTarget.scanProgress * 100)}%`;
+
+    if (lockedTarget.scanProgress >= 1) {
+      completeTarget(lockedTarget);
+    }
+  } else {
+    state.beamOuter.material.opacity = 0.22;
+    state.beamInner.material.opacity = 0.34;
+    beamSpotLight.intensity = 2.0;
+    sound.updateScanHum(false, 0);
+    scanHud.classList.remove('active');
+
+    // Gently decay partial progress on non-locked targets
+    for (const target of state.targets) {
+      if (!target.scanned && target.scanProgress > 0) {
+        target.scanProgress = Math.max(0, target.scanProgress - dt * 0.5);
+        if (target.scanProgress <= 0.01) target.progRing.visible = false;
+      }
+    }
+  }
+}
+
+function completeTarget(target) {
+  target.scanned = true;
+  target.scanProgress = 1;
+  target.beaconMat.color.setHex(0x22c55e);
+  target.beaconMat.opacity = 1.0;
+  target.progMat.color.setHex(0x4ade80);
+  target.progRing.visible = true;
+  target.progRing.scale.set(1.25, 1.25, 1);
+  target.bandMeshes.forEach((r) => { r.material.color.setHex(0x22c55e); r.material.opacity = 0.85; });
+  target.mapDot.classList.add('done');
+  target.hudDot.classList.add('done');
+
+  state.scannedCount++;
+  document.getElementById('hud-scanned').textContent = String(state.scannedCount);
+
+  sound.playTargetScanned();
+  triggerFlash('scan', 220);
+  showToast(t('scannedToast')(target.def.id, target.def.name), false);
+
+  if (state.scannedCount >= TARGET_DEFS.length) {
+    triggerWin('all_targets');
+  }
+}
+
+// ============================================================
+// PLAYER MOVEMENT (Screen Touch + Keyboard + Reverse/Boost)
+// ============================================================
+function updatePlayerMovement(dt) {
+  const diff = DIFFICULTIES[state.difficulty];
+  const lateralSpeed = 2.85;
+  const fwdSpeed = diff.cruiseSpeed * (state.boostHeld || state.keys.has('ShiftLeft') || state.keys.has('ShiftRight') ? 1.55 : 1.0);
+
+  let desiredVx = 0;
+  let desiredVy = 0;
+  let desiredVz = 0;
+
+  // 1. Touch-screen / Mouse drag movement on viewport
+  if (state.touchActive) {
+    const dx = state.touchTargetX - state.playerPos.x;
+    const dy = state.touchTargetY - state.playerPos.y;
+    desiredVx = THREE.MathUtils.clamp(dx * 5.2, -lateralSpeed, lateralSpeed);
+    desiredVy = THREE.MathUtils.clamp(dy * 5.2, -lateralSpeed, lateralSpeed);
+    desiredVz = state.reverseHeld ? fwdSpeed * 0.72 : -fwdSpeed;
+  } else if (state.reverseHeld) {
+    desiredVz = fwdSpeed * 0.75;
+  } else if (state.boostHeld) {
+    desiredVz = -fwdSpeed;
+  }
+
+  // 2. Desktop Keyboard WASD / Q E override/blend
+  if (state.keys.has('KeyA')) desiredVx -= lateralSpeed;
+  if (state.keys.has('KeyD')) desiredVx += lateralSpeed;
+  if (state.keys.has('KeyW')) desiredVz -= fwdSpeed;
+  if (state.keys.has('KeyS')) desiredVz += fwdSpeed * 0.75;
+  if (state.keys.has('KeyE') || state.keys.has('Space')) desiredVy += lateralSpeed * 0.9;
+  if (state.keys.has('KeyQ') || state.keys.has('KeyC')) desiredVy -= lateralSpeed * 0.9;
+
+  // Smooth zero-g thruster acceleration & inertial damping
+  const accel = 8.5;
+  state.playerVel.x = THREE.MathUtils.lerp(state.playerVel.x, desiredVx, 1 - Math.exp(-accel * dt));
+  state.playerVel.y = THREE.MathUtils.lerp(state.playerVel.y, desiredVy, 1 - Math.exp(-accel * dt));
+  state.playerVel.z = THREE.MathUtils.lerp(state.playerVel.z, desiredVz, 1 - Math.exp(-accel * dt));
+
+  state.playerPos.addScaledVector(state.playerVel, dt);
+
+  // Clamp strictly inside the Kibo cabin interior
+  const marginX = CABIN_HALF_W - PLAYER_RADIUS - 0.06;
+  const minY = PLAYER_RADIUS + 0.06;
+  const maxY = CABIN_HEIGHT - PLAYER_RADIUS - 0.06;
+  state.playerPos.x = THREE.MathUtils.clamp(state.playerPos.x, -marginX, marginX);
+  state.playerPos.y = THREE.MathUtils.clamp(state.playerPos.y, minY, maxY);
+  state.playerPos.z = THREE.MathUtils.clamp(state.playerPos.z, AIRLOCK_Z + 0.6, -0.55);
+
+  // Check Airlock completion!
+  if (state.playerPos.z <= AIRLOCK_WIN_Z && state.phase === 'playing') {
+    triggerWin('airlock');
+  }
+}
+
+// ============================================================
+// GAME LIFECYCLE (Start, Reset, Death, Win)
+// ============================================================
+function resetGameState() {
+  state.elapsed = 0;
+  state.playerPos.set(0, 1.15, START_Z);
+  state.playerVel.set(0, 0, 0);
+  state.shake = 0;
+  state.bumpCooldown = 0;
+  state.scannedCount = 0;
+  state.winReason = null;
+  state.joyX = 0;
+  state.joyY = 0;
+  state.touchActive = false;
+  state.touchPointerId = null;
+  state.reverseHeld = false;
+  state.boostHeld = false;
+  updateJoystickKnobVisual();
+  document.getElementById('touch-reticle').classList.remove('active');
+
+  // Clear breaches
+  state.breachGroup.clear();
+  state.breaches = [];
+  state.nextBreachTimer = 1.65;
+  document.getElementById('breach-banner').classList.remove('show');
+
+  // Reset targets
+  const bandColors = [0x38bdf8, 0xf59e0b, 0x22c55e];
+  for (const tg of state.targets) {
+    tg.scanned = false;
+    tg.scanProgress = 0;
+    tg.beaconMat.color.setHex(0xfacc15);
+    tg.progMat.color.setHex(0xfef08a);
+    tg.progRing.visible = false;
+    tg.progRing.scale.set(0.001, 0.001, 1);
+    tg.bandMeshes.forEach((r, idx) => { r.material.color.setHex(bandColors[idx]); r.material.opacity = 0.65; });
+    tg.mapDot.classList.remove('done');
+    tg.hudDot.classList.remove('done');
+  }
+
+  // Rebuild difficulty obstacles
+  rebuildObstacles();
+  updateHudMetrics();
+}
+
+function startMission() {
+  sound.unlock();
+  resetGameState();
+  state.phase = 'playing';
+  document.getElementById('start-modal').classList.add('hidden');
+  document.getElementById('end-modal').classList.add('hidden');
+}
+
+function triggerDeath() {
+  state.phase = 'dead';
+  sound.playDeath();
+  triggerFlash('danger', 650);
+  state.shake = 0.35;
+  document.getElementById('breach-banner').classList.remove('show');
+  document.getElementById('scan-hud').classList.remove('active');
+  setTimeout(() => showEndModal('dead'), 380);
+}
+
+function triggerWin(reason) {
+  state.phase = 'win';
+  state.winReason = reason;
+  sound.playVictory();
+  document.getElementById('breach-banner').classList.remove('show');
+  document.getElementById('scan-hud').classList.remove('active');
+  showEndModal(reason);
+}
+
+function showEndModal(outcome) {
+  const modal = document.getElementById('end-modal');
+  const card = document.getElementById('end-card');
+  const icon = document.getElementById('end-icon');
+  const title = document.getElementById('end-title');
+  const sub = document.getElementById('end-sub');
+
+  const distTraveled = Math.max(0, Math.abs(state.playerPos.z) - Math.abs(START_Z));
+
+  card.classList.remove('dead', 'win');
+  if (outcome === 'dead') {
+    card.classList.add('dead');
+    icon.textContent = '💥';
+    title.textContent = t('overDeadTitle');
+    sub.textContent = t('overDeadSub');
+  } else if (outcome === 'all_targets') {
+    card.classList.add('win');
+    icon.textContent = '🏆';
+    title.textContent = t('overWinAllTitle');
+    sub.textContent = t('overWinAllSub');
+  } else {
+    card.classList.add('win');
+    icon.textContent = '🚀';
+    title.textContent = t('overWinAirlockTitle');
+    sub.textContent = t('overWinAirlockSub');
+  }
+
+  let rank = 'F';
+  if (outcome !== 'dead') {
+    if (state.scannedCount === 10) rank = state.difficulty === 'hard' ? 'S+' : 'S';
+    else if (state.scannedCount >= 7) rank = 'A';
+    else if (state.scannedCount >= 4) rank = 'B';
+    else rank = 'C';
+  }
+
+  document.getElementById('end-targets').textContent = `${state.scannedCount} / 10`;
+  document.getElementById('end-dist').textContent = `${distTraveled.toFixed(1)} m`;
+  document.getElementById('end-time').textContent = `${state.elapsed.toFixed(1)} s`;
+  document.getElementById('end-rank').textContent = rank;
+
+  modal.classList.remove('hidden');
+}
+
+// ============================================================
+// HUD & FEEDBACK HELPERS
+// ============================================================
+let flashTimer = null;
+function triggerFlash(cls, ms = 200) {
+  const el = document.getElementById('fx-flash');
+  el.className = `fx-flash ${cls}`;
+  el.style.opacity = '1';
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
+}
+
+let toastTimer = null;
+function showToast(msg, isWarn = false) {
+  const el = document.getElementById('game-toast');
+  el.textContent = msg;
+  el.classList.toggle('warn', isWarn);
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 1800);
+}
+
+function updateHudMetrics() {
+  document.getElementById('hud-scanned').textContent = String(state.scannedCount);
+  const remDist = Math.max(0, Math.abs(AIRLOCK_Z) - Math.abs(state.playerPos.z));
+  document.getElementById('hud-dist').textContent = `${remDist.toFixed(1)}m`;
+  document.getElementById('hud-time').textContent = `${state.elapsed.toFixed(1)}s`;
+  document.getElementById('hud-diff').textContent = t(DIFFICULTIES[state.difficulty].labelKey);
+
+  const pct = THREE.MathUtils.clamp((Math.abs(state.playerPos.z) / CABIN_LENGTH) * 100, 1, 99);
+  document.getElementById('corridor-fill').style.width = `${pct.toFixed(1)}%`;
+  document.getElementById('corridor-player').style.left = `${pct.toFixed(1)}%`;
+}
+
+// ============================================================
+// INPUT CONTROLS: LEFT JOYSTICK + SCREEN TOUCH + KEYBOARD
+// ============================================================
+const joyBase = document.getElementById('joystick-base');
+const joyKnob = document.getElementById('joystick-knob');
+
+function updateJoystickKnobVisual() {
+  const maxOffset = joyBase.clientWidth * 0.34;
+  joyKnob.style.transform = `translate(${(state.joyX * maxOffset).toFixed(1)}px, ${(state.joyY * maxOffset).toFixed(1)}px)`;
+}
+
+function handleJoystickPointer(clientX, clientY) {
+  const rect = joyBase.getBoundingClientRect();
+  const cx = rect.left + rect.width / 2;
+  const cy = rect.top + rect.height / 2;
+  const maxR = rect.width * 0.42;
+  let dx = (clientX - cx) / maxR;
+  let dy = (clientY - cy) / maxR;
+  const mag = Math.hypot(dx, dy);
+  if (mag > 1) {
+    dx /= mag;
+    dy /= mag;
+  }
+  state.joyX = dx;
+  state.joyY = dy;
+  updateJoystickKnobVisual();
+}
+
+joyBase.addEventListener('pointerdown', (e) => {
+  e.stopPropagation();
+  sound.unlock();
+  state.joyPointerId = e.pointerId;
+  joyBase.setPointerCapture(e.pointerId);
+  handleJoystickPointer(e.clientX, e.clientY);
+});
+
+joyBase.addEventListener('pointermove', (e) => {
+  if (e.pointerId !== state.joyPointerId) return;
+  e.stopPropagation();
+  handleJoystickPointer(e.clientX, e.clientY);
+});
+
+const endJoystick = (e) => {
+  if (e.pointerId !== state.joyPointerId) return;
+  state.joyPointerId = null;
+};
+joyBase.addEventListener('pointerup', endJoystick);
+joyBase.addEventListener('pointercancel', endJoystick);
+
+// Screen Touch / Mouse Drag Movement on 3D Viewport
+const touchReticle = document.getElementById('touch-reticle');
+
+function updateTouchTarget(clientX, clientY) {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const nx = (clientX / w) * 2 - 1; // [-1, 1] left -> right
+  const ny = (clientY / h) * 2 - 1; // [-1, 1] top  -> bottom
+
+  state.touchTargetX = THREE.MathUtils.clamp(nx * 1.25, -CABIN_HALF_W + 0.24, CABIN_HALF_W - 0.24);
+  state.touchTargetY = THREE.MathUtils.clamp(CABIN_HEIGHT / 2 - ny * 1.15, 0.24, CABIN_HEIGHT - 0.24);
+
+  touchReticle.style.left = `${clientX}px`;
+  touchReticle.style.top = `${clientY}px`;
+}
+
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (state.phase !== 'playing') return;
+  if (e.pointerId === state.joyPointerId) return;
+  sound.unlock();
+  state.touchActive = true;
+  state.touchPointerId = e.pointerId;
+  renderer.domElement.setPointerCapture(e.pointerId);
+  updateTouchTarget(e.clientX, e.clientY);
+  touchReticle.classList.add('active');
+});
+
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (!state.touchActive || e.pointerId !== state.touchPointerId) return;
+  updateTouchTarget(e.clientX, e.clientY);
+});
+
+const endTouchMove = (e) => {
+  if (e.pointerId !== state.touchPointerId) return;
+  state.touchActive = false;
+  state.touchPointerId = null;
+  touchReticle.classList.remove('active');
+};
+renderer.domElement.addEventListener('pointerup', endTouchMove);
+renderer.domElement.addEventListener('pointercancel', endTouchMove);
+
+// Assist buttons (Reverse & Boost)
+function bindHoldButton(id, onState) {
+  const btn = document.getElementById(id);
+  const setOn = (e) => {
+    e.stopPropagation();
+    sound.unlock();
+    btn.classList.add('active');
+    onState(true);
+  };
+  const setOff = (e) => {
+    e.stopPropagation();
+    btn.classList.remove('active');
+    onState(false);
+  };
+  btn.addEventListener('pointerdown', setOn);
+  btn.addEventListener('pointerup', setOff);
+  btn.addEventListener('pointercancel', setOff);
+  btn.addEventListener('pointerleave', setOff);
+}
+bindHoldButton('btn-back', (v) => { state.reverseHeld = v; });
+bindHoldButton('btn-boost', (v) => { state.boostHeld = v; });
+
+// Keyboard support (Desktop testing & play)
+window.addEventListener('keydown', (e) => {
+  if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+    if (state.phase === 'playing') e.preventDefault();
+  }
+  state.keys.add(e.code);
+  if (e.key === 'Escape') {
+    const rm = document.getElementById('remark-modal');
+    if (!rm.classList.contains('hidden')) rm.classList.add('hidden');
+  }
+});
+window.addEventListener('keyup', (e) => {
+  state.keys.delete(e.code);
+});
+
+// ============================================================
+// UI BUTTONS, DIFFICULTY SELECTOR & REMARK MODAL
+// ============================================================
+function selectDifficulty(diffKey) {
+  if (!DIFFICULTIES[diffKey]) return;
+  state.difficulty = diffKey;
+  document.querySelectorAll('.diff-btn').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.diff === diffKey);
+  });
+  document.getElementById('hud-diff').textContent = t(DIFFICULTIES[diffKey].labelKey);
+  rebuildObstacles();
+}
+
+document.querySelectorAll('.diff-btn').forEach((btn) => {
+  btn.addEventListener('click', () => selectDifficulty(btn.dataset.diff));
+});
+
+document.getElementById('btn-launch').addEventListener('click', startMission);
+document.getElementById('btn-retry').addEventListener('click', startMission);
+document.getElementById('btn-switch-diff').addEventListener('click', () => {
+  document.getElementById('end-modal').classList.add('hidden');
+  document.getElementById('start-modal').classList.remove('hidden');
+  state.phase = 'menu';
+});
+document.getElementById('btn-menu').addEventListener('click', () => {
+  document.getElementById('end-modal').classList.add('hidden');
+  document.getElementById('start-modal').classList.remove('hidden');
+  state.phase = 'menu';
+  sound.updateScanHum(false, 0);
+});
+
+// Mute toggle
+const muteBtn = document.getElementById('btn-mute');
+muteBtn.addEventListener('click', () => {
+  sound.unlock();
+  sound.setMuted(!sound.muted);
+  muteBtn.textContent = sound.muted ? t('muteOff') : t('muteOn');
+});
+
+// Remark modal (identical pattern to Kibo app)
+const remarkModal = document.getElementById('remark-modal');
+let pausedByRemark = false;
+function setRemarkOpen(open) {
+  remarkModal.classList.toggle('hidden', !open);
+  if (open && state.phase === 'playing') {
+    pausedByRemark = true;
+    state.phase = 'paused';
+    sound.updateScanHum(false, 0);
+  } else if (!open && pausedByRemark) {
+    pausedByRemark = false;
+    state.phase = 'playing';
+  }
+}
+document.getElementById('btn-remark').addEventListener('click', () => setRemarkOpen(true));
+document.getElementById('btn-remark-close').addEventListener('click', () => setRemarkOpen(false));
+remarkModal.querySelectorAll('[data-close-remark]').forEach((el) => {
+  el.addEventListener('click', () => setRemarkOpen(false));
+});
+
+// Copy Chat ID button inside Remark modal
+document.getElementById('btn-copy-chat').addEventListener('click', async () => {
+  const txt = document.getElementById('chat-id-text').textContent.trim();
+  try {
+    await navigator.clipboard.writeText(txt);
+    const btn = document.getElementById('btn-copy-chat');
+    btn.textContent = t('copied');
+    setTimeout(() => { btn.textContent = t('copy'); }, 1500);
+  } catch {
+    // fallback ignored
+  }
+});
+
+// Responsive resize
+function onResize() {
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  camera.aspect = w / h;
+  camera.fov = w < h ? 88 : 78;
+  camera.updateProjectionMatrix();
+  renderer.setSize(w, h);
+}
+window.addEventListener('resize', onResize);
+
+// ============================================================
+// MAIN RENDER & GAME LOOP
+// ============================================================
+buildSpaceCabin();
+buildTargets();
+buildYellowScanBeam();
+initI18n(() => {
+  muteBtn.textContent = sound.muted ? t('muteOff') : t('muteOn');
+  updateHudMetrics();
+});
+selectDifficulty('easy');
+onResize();
+
+// Expose tiny debug hook for automated browser checks (non-intrusive)
+window.__BALL2_STATE__ = state;
+
+let lastTs = performance.now();
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min(0.05, (now - lastTs) / 1000);
+  lastTs = now;
+
+  if (state.phase === 'playing') {
+    state.elapsed += dt;
+    if (state.bumpCooldown > 0) state.bumpCooldown -= dt;
+    updatePlayerMovement(dt);
+    updateObstacles(dt);
+    updateBreaches(dt);
+    updateHudMetrics();
+  }
+
+  // Rotate Airlock beacon ring
+  if (state.airlockRing) {
+    state.airlockRing.rotation.z += dt * 1.4;
+  }
+
+  // Fixed First-Person Camera facing straight down the hallway (-Z)
+  let shakeX = 0;
+  let shakeY = 0;
+  if (state.shake > 0.002) {
+    shakeX = (Math.random() - 0.5) * state.shake;
+    shakeY = (Math.random() - 0.5) * state.shake;
+    state.shake *= Math.exp(-8 * dt);
+  } else {
+    state.shake = 0;
+  }
+
+  camera.position.set(
+    state.playerPos.x + shakeX,
+    state.playerPos.y + shakeY,
+    state.playerPos.z
+  );
+  // Fixed perspective straight down the hallway!
+  camera.lookAt(
+    state.playerPos.x + shakeX * 0.5,
+    state.playerPos.y + shakeY * 0.5,
+    state.playerPos.z - 12.0
+  );
+
+  playerHeadLight.position.copy(state.playerPos);
+
+  // Always update yellow scanner beam visuals (active in playing & preview in menu)
+  updateScannerBeam(dt);
+
+  renderer.render(scene, camera);
+}
+
+requestAnimationFrame(animate);

@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>Int-Ball2 異星突襲大逃亡｜Ball2.usdollar.win</title>
+  <link rel="manifest" href="./manifest.json" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="theme-color" content="#0b2545" />
+  <link rel="stylesheet" href="./styles.css?v=20261231b1" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <div id="scene-container"></div>
+
+  <!-- First-person Int-Ball2 subtle visor corners & flash overlays -->
+  <div class="visor-frame">
+    <div class="visor-corner tl"></div>
+    <div class="visor-corner tr"></div>
+    <div class="visor-corner bl"></div>
+    <div class="visor-corner br"></div>
+  </div>
+  <div id="fx-flash" class="fx-flash"></div>
+  <div id="touch-reticle"></div>
+
+  <!-- Top HUD Bar -->
+  <header class="topbar">
+    <div class="brand-pill">
+      <span class="brand-dot"></span>
+      <div class="brand-text">
+        <span class="badge-mini" data-i18n="badgeCourse">永慶高中 × Kibo Space Cabin</span>
+        <h1 data-i18n="brandTitle">Int-Ball2：異星金字塔突襲</h1>
+      </div>
+    </div>
+
+    <div class="mission-hud" aria-label="Mission Status">
+      <div class="hud-stat">
+        <span class="hud-label" data-i18n="hudTargets">掃描目標</span>
+        <span class="hud-val yellow"><span id="hud-scanned">0</span> / 10</span>
+        <div id="target-dots" class="target-dots"></div>
+      </div>
+      <div class="hud-sep"></div>
+      <div class="hud-stat">
+        <span class="hud-label" data-i18n="hudAirlock">距氣閘艙</span>
+        <span class="hud-val cyan" id="hud-dist">35.0m</span>
+      </div>
+      <div class="hud-sep"></div>
+      <div class="hud-stat">
+        <span class="hud-label" data-i18n="hudTime">時間</span>
+        <span class="hud-val" id="hud-time">0.0s</span>
+      </div>
+      <div class="hud-sep"></div>
+      <div class="hud-stat">
+        <span class="hud-label" data-i18n="hudDiff">難度</span>
+        <span class="hud-val green" id="hud-diff">初級</span>
+      </div>
+    </div>
+
+    <div class="top-actions">
+      <div class="lang-toggle" role="group" aria-label="Language">
+        <button class="lang-btn active" data-lang="zh" type="button">繁中</button>
+        <button class="lang-btn" data-lang="en" type="button">EN</button>
+        <button class="lang-btn" data-lang="ko" type="button">한국어</button>
+      </div>
+      <button id="btn-mute" class="ui-btn" type="button" data-i18n="muteOn">🔊 音效開</button>
+      <button id="btn-menu" class="ui-btn" type="button" data-i18n="menuBtn">☰ 難度</button>
+      <button id="btn-remark" class="remark-trigger" type="button" aria-haspopup="dialog" aria-controls="remark-modal" data-i18n="remarkBtn">
+        ⓘ 備註與部署資訊
+      </button>
+    </div>
+  </header>
+
+  <!-- 36m Corridor Progress Mini-Map Bar -->
+  <div class="corridor-track-wrap" aria-hidden="true">
+    <div id="corridor-track" class="corridor-track">
+      <div id="corridor-fill" class="corridor-fill"></div>
+      <div id="corridor-player" class="corridor-player" style="left: 2%;"></div>
+      <div class="corridor-airlock" title="Airlock"></div>
+    </div>
+  </div>
+
+  <!-- Directional Alien Breach Warning Banner -->
+  <div id="breach-banner" role="status" aria-live="assertive">⚠ 異星破壁警告</div>
+
+  <!-- Toast feedback -->
+  <div id="game-toast" role="status" aria-live="polite"></div>
+
+  <!-- Yellow Beam Scan Lock Progress Pill -->
+  <div id="scan-hud">
+    <div id="scan-hud-label" class="scan-hud-label">SCANNING #1 SAIBO</div>
+    <div class="scan-bar-bg">
+      <div id="scan-bar-fill" class="scan-bar-fill"></div>
+    </div>
+  </div>
+
+  <!-- Left-Hand Virtual Joystick for Yellow Scanner Beam Aiming -->
+  <div class="joystick-zone" id="joystick-zone">
+    <div class="joystick-base" id="joystick-base" aria-label="Scanner Aiming Joystick">
+      <div class="joystick-crosshair"></div>
+      <div class="joystick-knob" id="joystick-knob"></div>
+    </div>
+    <span class="joystick-caption" data-i18n="joyLabel">掃描搖桿</span>
+  </div>
+
+  <!-- Bottom-Right Compact Flight Assist (Reverse / Boost) -->
+  <div class="right-controls">
+    <div class="touch-hint-pill" data-i18n="touchHint">觸控畫面移動 · 左搖桿瞄準黃色光束</div>
+    <div class="assist-row">
+      <button id="btn-back" class="assist-btn" type="button" data-i18n="btnBack">◀ 後退</button>
+      <button id="btn-boost" class="assist-btn boost" type="button" data-i18n="btnBoost">⚡ 加速</button>
+    </div>
+  </div>
+
+  <!-- Start / Difficulty Selection Modal -->
+  <div id="start-modal" class="overlay-modal" role="dialog" aria-modal="true" aria-labelledby="start-title">
+    <div class="modal-card">
+      <div class="start-hero">
+        <img src="./assets/images/alien-breach.jpg" alt="Dark green pyramid UFO breaching the space cabin wall" />
+        <div>
+          <span class="badge" data-i18n="startBadge">FIRST-PERSON KIBO SURVIVAL</span>
+          <h2 id="start-title" data-i18n="startTitle">Int-Ball2 異星突襲任務</h2>
+          <p data-i18n="startLead">神秘暗綠紫光金字塔 UFO 正隨時刺穿 500% 加長版（36m）Kibo 太空艙壁！操控 Int-Ball2 閃避致命尖端，掃描全部 10 個 AR 目標或直衝終點氣閘艙逃生。</p>
+        </div>
+      </div>
+
+      <div class="ctrl-grid">
+        <div class="ctrl-card">
+          <strong data-i18n="ctrlMoveTitle">觸控螢幕移動</strong>
+          <span data-i18n="ctrlMoveDesc">按住／拖曳畫面（右側區域）推進並閃避上下左右；電腦亦可用 WASD / Q E</span>
+        </div>
+        <div class="ctrl-card">
+          <strong data-i18n="ctrlAimTitle">左側搖桿瞄準掃描</strong>
+          <span data-i18n="ctrlAimDesc">左下角搖桿控制黃色掃描光束，對準左右牆、地板、天花板的 10 個 AR 目標（或方向鍵）</span>
+        </div>
+        <div class="ctrl-card">
+          <strong data-i18n="ctrlWinTitle">通關與死亡條件</strong>
+          <span data-i18n="ctrlWinDesc">掃完 10/10 目標「或」抵達 36m 終點氣閘艙即通關；被金字塔尖端刺中即陣亡！</span>
+        </div>
+      </div>
+
+      <div class="diff-heading" data-i18n="chooseDiff">選擇難度等級</div>
+      <div class="diff-grid" role="radiogroup" aria-label="Difficulty">
+        <button class="diff-btn active" data-diff="easy" type="button">
+          <span class="diff-title" data-i18n="diffEasy">初級 Easy</span>
+          <span class="diff-desc" data-i18n="diffEasyDesc">無障礙方塊・異星突襲預警較長・掃描寬容度高</span>
+        </button>
+        <button class="diff-btn" data-diff="medium" type="button">
+          <span class="diff-title" data-i18n="diffMedium">中級 Medium</span>
+          <span class="diff-desc" data-i18n="diffMediumDesc">紅色 KOZ 障礙方塊出現・突襲節奏加快・需閃避與繞行</span>
+        </button>
+        <button class="diff-btn" data-diff="hard" type="button">
+          <span class="diff-title" data-i18n="diffHard">高級 Hard</span>
+          <span class="diff-desc" data-i18n="diffHardDesc">密集漂浮 KOZ 方塊・雙重連環突襲・極限生存挑戰</span>
+        </button>
+      </div>
+
+      <button id="btn-launch" class="launch-btn" type="button" data-i18n="btnLaunch">🚀 開始任務 LAUNCH</button>
+    </div>
+  </div>
+
+  <!-- Game Over / Mission Complete Modal -->
+  <div id="end-modal" class="overlay-modal hidden" role="dialog" aria-modal="true" aria-labelledby="end-title">
+    <div id="end-card" class="modal-card end-card">
+      <div id="end-icon" class="end-icon">🏆</div>
+      <h2 id="end-title">MISSION COMPLETE</h2>
+      <p id="end-sub" class="end-sub"></p>
+
+      <div class="end-stats">
+        <div class="end-stat">
+          <span data-i18n="statTargets">掃描目標</span>
+          <strong id="end-targets">0 / 10</strong>
+        </div>
+        <div class="end-stat">
+          <span data-i18n="statDist">推進距離</span>
+          <strong id="end-dist">0.0 m</strong>
+        </div>
+        <div class="end-stat">
+          <span data-i18n="statTime">任務耗時</span>
+          <strong id="end-time">0.0 s</strong>
+        </div>
+        <div class="end-stat">
+          <span data-i18n="statRank">任務評等</span>
+          <strong id="end-rank">A</strong>
+        </div>
+      </div>
+
+      <div class="end-actions">
+        <button id="btn-retry" class="launch-btn" type="button" data-i18n="btnRetry">↻ 再玩一次</button>
+        <button id="btn-switch-diff" class="secondary-btn" type="button" data-i18n="btnSwitchDiff">⚙ 更換難度</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Remark / Deployment Info Panel (matching Kibo application) -->
+  <div id="remark-modal" class="remark-modal hidden" role="dialog" aria-modal="true" aria-labelledby="remark-title">
+    <div class="remark-backdrop" data-close-remark></div>
+    <div class="remark-card">
+      <div class="remark-header">
+        <div>
+          <span class="badge">PROJECT REMARKS</span>
+          <h2 id="remark-title" data-i18n="remarkTitle">備註與部署資訊</h2>
+        </div>
+        <button id="btn-remark-close" class="remark-close" type="button" aria-label="關閉備註面板">✕</button>
+      </div>
+
+      <div class="remark-list">
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkInsp">靈感來源 (Inspiration)</span>
+          <span class="remark-val"><strong data-i18n="rkInspVal">延續 永慶高中 高二義 第四組 Kibo-RPC 3D 太空艙專題</strong></span>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkArt">異星破壁概念圖 (Concept Art)</span>
+          <div class="remark-art-card">
+            <img src="./assets/images/alien-breach.jpg" alt="Dark green pyramid UFO breaching wall" />
+            <div class="remark-art-meta">
+              <strong data-i18n="rkArtTitle">神秘暗綠金字塔 UFO 刺穿太空艙壁</strong>
+              <span data-i18n="rkArtDesc">本遊戲 3D 異星金字塔造型與破壁特效直接依此概念圖設計。</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkKiboDemo">前作 Kibo 3D 模擬 (Kibo 3D Demo)</span>
+          <a href="https://kibo.usdollar.win" target="_blank" rel="noopener noreferrer" class="remark-link">
+            https://kibo.usdollar.win ↗
+          </a>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkKiboOfficial">官方 KIBO-RPC 網站 (Original KIBO Site)</span>
+          <a href="https://jaxa.krpc.jp/download" target="_blank" rel="noopener noreferrer" class="remark-link">
+            https://jaxa.krpc.jp/download ↗
+          </a>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkLive">線上網址 (Live URL)</span>
+          <a href="https://ball2.usdollar.win" target="_blank" rel="noopener noreferrer" class="remark-link">
+            https://ball2.usdollar.win (Ball2.usdollar.win) ↗
+          </a>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkHost">託管主機 (Host)</span>
+          <span class="remark-val mono">ropitwo (Cloudflare Tunnel · 127.0.0.1:18799)</span>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkRepo">GitHub 專案 (Repository)</span>
+          <a href="https://github.com/rolandtalk/ball2-kibo-game" target="_blank" rel="noopener noreferrer" class="remark-link">
+            github.com/rolandtalk/ball2-kibo-game ↗
+          </a>
+        </div>
+
+        <div class="remark-item">
+          <span class="remark-key" data-i18n="rkChat">對話 ID (Chat ID)</span>
+          <div class="remark-copy-row">
+            <code id="chat-id-text" class="remark-code">613d25b9-7ae7-4841-bbe9-94cd520df4e5</code>
+            <button id="btn-copy-chat" class="copy-btn" type="button" data-i18n="copy">複製</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="remark-note" data-i18n="remarkNote">
+        太空艙延續 Kibo-RPC 7th 結構並延伸至原始尺寸 500% 長度（7.2m × 5 = 36.0m）。10 個官方 AR 標記分布於左右牆面、地板與天花板；第一人稱固定走廊視角，觸控螢幕移動閃避、左側搖桿操作黃色掃描光束；中級起生成紅色 KOZ 障礙方塊。
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js?v=20261231b1"></script>
+</body>
+</html>

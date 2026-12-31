@@ -1,0 +1,10 @@
+{
+  "name": "Int-Ball2: Alien Breach Escape | Kibo Space Cabin",
+  "short_name": "Ball2 Escape",
+  "start_url": "./",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#050d1a",
+  "theme_color": "#0b2545",
+  "description": "First-person 3D space cabin survival & AR target scanning game starring JAXA Int-Ball2 vs the dark green pyramid UFO."
+}

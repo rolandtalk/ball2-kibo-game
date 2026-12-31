@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b17';
-import { sound } from './audio.js?v=20261231b17';
+import { initI18n, t } from './i18n.js?v=20261231b18';
+import { sound } from './audio.js?v=20261231b18';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -1594,10 +1594,10 @@ function updateLookOrientation(dt) {
     }
   }
 
-  // Full 360° free yaw rotation (Ball2 can rotate all the way around to its back!)
+  // Full 360° free yaw rotation (60% smooth propeller rotation rate)
   // & wide ±77° vertical pitch for ceiling & floor scanning
-  const yawRate = 1.95;   // rad/s (~112 deg/s at full deflection)
-  const pitchRate = 1.55; // rad/s (~89 deg/s at full deflection)
+  const yawRate = 1.17;   // rad/s (~67 deg/s at full deflection)
+  const pitchRate = 0.93; // rad/s (~53 deg/s at full deflection)
   if (Math.abs(state.joyX) > 0.04) {
     state.lookYaw -= state.joyX * yawRate * dt;
   }

@@ -393,6 +393,13 @@ html, body {
 #scan-hud.active {
   opacity: 1;
 }
+#scan-hud.out-of-range {
+  border-color: rgba(148, 163, 184, 0.55);
+  box-shadow: 0 0 14px rgba(15, 23, 42, 0.5);
+}
+#scan-hud.out-of-range .scan-hud-label {
+  color: #cbd5e1;
+}
 .scan-hud-label {
   font-size: 11px;
   font-weight: 800;

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b4';
-import { sound } from './audio.js?v=20261231b4';
+import { initI18n, t } from './i18n.js?v=20261231b5';
+import { sound } from './audio.js?v=20261231b5';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -486,6 +486,30 @@ function buildSpaceCabin() {
 // ============================================================
 // BUILD 10 OFFICIAL AR TARGETS (Walls, Floor, Ceiling)
 // ============================================================
+function createTargetBadgeTexture(id, scanned = false) {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 144;
+  const g = c.getContext('2d');
+
+  g.fillStyle = scanned ? 'rgba(5, 46, 22, 0.94)' : 'rgba(15, 23, 42, 0.92)';
+  g.fillRect(4, 4, 248, 136);
+
+  g.strokeStyle = scanned ? '#4ade80' : '#facc15';
+  g.lineWidth = 10;
+  g.strokeRect(8, 8, 240, 128);
+
+  g.fillStyle = scanned ? '#86efac' : '#fef08a';
+  g.font = '900 84px -apple-system, BlinkMacSystemFont, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(scanned ? `✓${id}` : `#${id}`, 128, 76);
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 function buildTargets() {
   const loader = new THREE.TextureLoader();
   const track = document.getElementById('corridor-track');
@@ -577,6 +601,14 @@ function buildTargets() {
     progRing.visible = false;
     group.add(progRing);
 
+    // Large glowing 3D Target Number Sign (#1..#10) mounted directly above marker
+    const badgeTexPending = createTargetBadgeTexture(def.id, false);
+    const badgeTexDone = createTargetBadgeTexture(def.id, true);
+    const badgeMat = new THREE.MeshBasicMaterial({ map: badgeTexPending, side: THREE.DoubleSide });
+    const badgeMesh = new THREE.Mesh(new THREE.PlaneGeometry(0.42, 0.24), badgeMat);
+    badgeMesh.position.set(0, 0.36, 0.018);
+    group.add(badgeMesh);
+
     scene.add(group);
 
     // HUD Mini-map corridor tick
@@ -586,9 +618,10 @@ function buildTargets() {
     mapDot.style.left = `${pct.toFixed(1)}%`;
     track.appendChild(mapDot);
 
-    // Top HUD Target status dot
+    // Top HUD Target numbered chip (1..10)
     const hudDot = document.createElement('span');
     hudDot.className = 't-dot';
+    hudDot.textContent = String(def.id);
     hudDot.title = `#${def.id} ${def.name}`;
     dotsHost.appendChild(hudDot);
 
@@ -602,6 +635,9 @@ function buildTargets() {
       progRing,
       progMat,
       bandMeshes,
+      badgeMat,
+      badgeTexPending,
+      badgeTexDone,
       mapDot,
       hudDot,
       scanProgress: 0,
@@ -1579,6 +1615,8 @@ function completeTarget(target) {
   target.progRing.visible = true;
   target.progRing.scale.set(1.25, 1.25, 1);
   target.bandMeshes.forEach((r) => { r.material.color.setHex(0x22c55e); r.material.opacity = 0.85; });
+  target.badgeMat.map = target.badgeTexDone;
+  target.badgeMat.needsUpdate = true;
   target.mapDot.classList.add('done');
   target.hudDot.classList.add('done');
 
@@ -1587,7 +1625,7 @@ function completeTarget(target) {
 
   sound.playTargetScanned();
   triggerFlash('scan', 220);
-  showToast(t('scannedToast')(target.def.id, target.def.name), false);
+  showScannedCallout(target.def.id, target.def.name, state.scannedCount);
 
   if (state.scannedCount >= TARGET_DEFS.length) {
     triggerWin('all_targets');
@@ -1692,9 +1730,12 @@ function resetGameState() {
     tg.progRing.visible = false;
     tg.progRing.scale.set(0.001, 0.001, 1);
     tg.bandMeshes.forEach((r, idx) => { r.material.color.setHex(bandColors[idx]); r.material.opacity = 0.65; });
+    tg.badgeMat.map = tg.badgeTexPending;
+    tg.badgeMat.needsUpdate = true;
     tg.mapDot.classList.remove('done');
     tg.hudDot.classList.remove('done');
   }
+  document.getElementById('scanned-callout')?.classList.remove('show');
 
   // Rebuild difficulty obstacles
   rebuildObstacles();
@@ -1785,6 +1826,22 @@ function triggerFlash(cls, ms = 200) {
   el.style.opacity = '1';
   clearTimeout(flashTimer);
   flashTimer = setTimeout(() => { el.style.opacity = '0'; }, ms);
+}
+
+let calloutTimer = null;
+function showScannedCallout(targetId, targetName, totalScanned) {
+  const el = document.getElementById('scanned-callout');
+  const numEl = document.getElementById('callout-num');
+  const subEl = document.getElementById('callout-sub');
+  if (!el || !numEl || !subEl) return;
+  numEl.textContent = `#${targetId}`;
+  subEl.textContent = `✓ ${targetName} · ${totalScanned} / ${TARGET_DEFS.length}`;
+  el.classList.remove('show');
+  // Force reflow so rapid consecutive scans replay the pop animation
+  void el.offsetWidth;
+  el.classList.add('show');
+  clearTimeout(calloutTimer);
+  calloutTimer = setTimeout(() => el.classList.remove('show'), 1650);
 }
 
 let toastTimer = null;

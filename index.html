@@ -8,7 +8,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#0b2545" />
-  <link rel="stylesheet" href="./styles.css?v=20261231b4" />
+  <link rel="stylesheet" href="./styles.css?v=20261231b5" />
   <script type="importmap">
     {
       "imports": {
@@ -43,7 +43,7 @@
     <div class="mission-hud" aria-label="Mission Status">
       <div class="hud-stat">
         <span class="hud-label" data-i18n="hudTargets">掃描目標</span>
-        <span class="hud-val yellow"><span id="hud-scanned">0</span> / 10</span>
+        <span class="hud-val yellow big-count"><span id="hud-scanned">0</span><small> / 10</small></span>
         <div id="target-dots" class="target-dots"></div>
       </div>
       <div class="hud-sep"></div>
@@ -88,6 +88,12 @@
 
   <!-- Directional Alien Breach Warning Banner -->
   <div id="breach-banner" role="status" aria-live="assertive">⚠ 異星破壁警告</div>
+
+  <!-- Large Scanned Target Number Callout -->
+  <div id="scanned-callout" class="scanned-callout" aria-live="polite" aria-hidden="true">
+    <div id="callout-num" class="callout-num">#1</div>
+    <div id="callout-sub" class="callout-sub">✓ SAIBO · 1 / 10</div>
+  </div>
 
   <!-- Toast feedback -->
   <div id="game-toast" role="status" aria-live="polite"></div>
@@ -275,6 +281,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=20261231b4"></script>
+  <script type="module" src="./app.js?v=20261231b5"></script>
 </body>
 </html>

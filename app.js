@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b3';
-import { sound } from './audio.js?v=20261231b3';
+import { initI18n, t } from './i18n.js?v=20261231b4';
+import { sound } from './audio.js?v=20261231b4';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -31,6 +31,10 @@ const DIFFICULTIES = {
     scanConeAngle: 0.30, // ~17 deg
     cruiseSpeed: 0.82,
     lateralSpeed: 0.92,
+    reStrikeChance: 0.32,
+    impaleChance: 0.0,
+    maxImpaled: 0,
+    impaleDepth: 0,
   },
   medium: {
     id: 'medium',
@@ -49,6 +53,10 @@ const DIFFICULTIES = {
     scanConeAngle: 0.25, // ~14.3 deg
     cruiseSpeed: 0.96,
     lateralSpeed: 1.02,
+    reStrikeChance: 0.50,
+    impaleChance: 0.28,
+    maxImpaled: 2,
+    impaleDepth: 0.90,
   },
   hard: {
     id: 'hard',
@@ -67,6 +75,10 @@ const DIFFICULTIES = {
     scanConeAngle: 0.21, // ~12 deg
     cruiseSpeed: 1.12,
     lateralSpeed: 1.12,
+    reStrikeChance: 0.65,
+    impaleChance: 0.40,
+    maxImpaled: 3,
+    impaleDepth: 1.04,
   },
 };
 
@@ -764,6 +776,71 @@ const tornMetalMat = new THREE.MeshStandardMaterial({
   side: THREE.DoubleSide,
 });
 
+const scorchRimMat = new THREE.MeshStandardMaterial({
+  color: 0x111827,
+  emissive: 0x431407,
+  emissiveIntensity: 0.55,
+  roughness: 0.85,
+  metalness: 0.3,
+});
+
+function createSpaceVoidTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const g = c.getContext('2d');
+
+  // Deep cosmic space background
+  const rad = g.createRadialGradient(128, 128, 16, 128, 128, 128);
+  rad.addColorStop(0, '#020617');
+  rad.addColorStop(0.7, '#030712');
+  rad.addColorStop(1, '#1c1917');
+  g.fillStyle = rad;
+  g.fillRect(0, 0, 256, 256);
+
+  // Faint alien nebula tint in deep space
+  const neb = g.createRadialGradient(96, 108, 8, 96, 108, 84);
+  neb.addColorStop(0, 'rgba(34, 197, 94, 0.16)');
+  neb.addColorStop(0.55, 'rgba(147, 51, 234, 0.11)');
+  neb.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  g.fillStyle = neb;
+  g.fillRect(0, 0, 256, 256);
+
+  // Crisp twinkling stars visible through the torn hull
+  for (let i = 0; i < 65; i++) {
+    const a = Math.random() * Math.PI * 2;
+    const r = Math.sqrt(Math.random()) * 110;
+    const x = 128 + Math.cos(a) * r;
+    const y = 128 + Math.sin(a) * r;
+    const sz = Math.random() < 0.18 ? 2.1 : 1.1;
+    g.fillStyle = Math.random() < 0.25 ? '#bae6fd' : '#f8fafc';
+    g.globalAlpha = 0.45 + Math.random() * 0.55;
+    g.beginPath();
+    g.arc(x, y, sz, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+const spaceVoidMat = new THREE.MeshBasicMaterial({ map: createSpaceVoidTexture() });
+
+const mistMat = new THREE.MeshBasicMaterial({
+  color: 0xe0f2fe,
+  transparent: true,
+  opacity: 0.42,
+  depthWrite: false,
+});
+
+const wireSparkMat = new THREE.MeshBasicMaterial({
+  color: 0xfde047,
+  transparent: true,
+  opacity: 0.95,
+});
+
 function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) {
   const root = new THREE.Group();
   root.position.copy(wallPos);
@@ -772,7 +849,7 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
   const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), inwardNormal);
   root.quaternion.copy(quat);
 
-  // 1. Telegraph Warning Ring (pulsing green/purple energy crack on wall)
+  // 1. Telegraph Warning Ring (pulsing green/purple energy crack on wall or inside open hole)
   const warnMat = new THREE.MeshBasicMaterial({
     color: 0x4ade80,
     transparent: true,
@@ -781,7 +858,7 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
     depthWrite: false,
   });
   const warnRing = new THREE.Mesh(new THREE.RingGeometry(0.42, 0.56, 28), warnMat);
-  warnRing.position.z = 0.025;
+  warnRing.position.z = 0.032;
   root.add(warnRing);
 
   const warnInner = new THREE.Mesh(
@@ -794,19 +871,20 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
       depthWrite: false,
     })
   );
-  warnInner.position.z = 0.02;
+  warnInner.position.z = 0.028;
   root.add(warnInner);
 
-  // 2. Torn Cabin Wall Breach Group (appears when pyramid breaks through!)
+  // 2. Permanent Torn Cabin Wall Breach Group (NEVER heals — reveals starry deep space!)
   const tearGroup = new THREE.Group();
   tearGroup.visible = false;
 
-  const voidHole = new THREE.Mesh(
-    new THREE.CircleGeometry(0.64, 24),
-    new THREE.MeshBasicMaterial({ color: 0x020617 })
-  );
+  const voidHole = new THREE.Mesh(new THREE.CircleGeometry(0.63, 28), spaceVoidMat);
   voidHole.position.z = 0.018;
   tearGroup.add(voidHole);
+
+  const scorchRim = new THREE.Mesh(new THREE.TorusGeometry(0.61, 0.045, 8, 28), scorchRimMat);
+  scorchRim.position.z = 0.022;
+  tearGroup.add(scorchRim);
 
   // 10 jagged bent metal shards peeled inward into the cabin
   for (let i = 0; i < 10; i++) {
@@ -818,9 +896,33 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
     shard.rotation.x = 0.72 + Math.random() * 0.35;
     tearGroup.add(shard);
   }
+
+  // Flickering broken-wire spark node on the jagged rim
+  const wireSpark = new THREE.Mesh(new THREE.OctahedronGeometry(0.055, 0), wireSparkMat);
+  const sparkAngle = Math.random() * Math.PI * 2;
+  wireSpark.position.set(Math.cos(sparkAngle) * 0.54, Math.sin(sparkAngle) * 0.54, 0.12);
+  wireSpark.visible = false;
+  tearGroup.add(wireSpark);
+
   root.add(tearGroup);
 
-  // 3. Mystery Dark-Green Octahedron/Bipyramid UFO Tip (matches concept art!)
+  // 3. Decompression Air-Leak Mist Stream (visible when breach is open to space vacuum!)
+  const mistGroup = new THREE.Group();
+  mistGroup.visible = false;
+  const mistParticles = [];
+  for (let i = 0; i < 10; i++) {
+    const streak = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.028, 0.24, 6), mistMat);
+    streak.rotation.x = Math.PI / 2;
+    const a = Math.random() * Math.PI * 2;
+    const rad = 0.15 + Math.random() * 0.42;
+    const zPos = Math.random() * 1.15;
+    streak.position.set(Math.cos(a) * rad, Math.sin(a) * rad, zPos);
+    mistGroup.add(streak);
+    mistParticles.push({ mesh: streak, angle: a, baseRad: rad, z: zPos, speed: 1.35 + Math.random() * 0.9 });
+  }
+  root.add(mistGroup);
+
+  // 4. Mystery Dark-Green Octahedron/Bipyramid UFO Tip (matches concept art!)
   const pyramidGroup = new THREE.Group();
   pyramidGroup.visible = false;
 
@@ -853,7 +955,7 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
   tipAccent.position.set(0, 0, frontLen);
   pyramidGroup.add(tipAccent);
 
-  // Eerie green/purple alien glow light
+  // Eerie green/purple alien glow light (disabled when hole is idle/open to keep WebGL fast)
   const ufoLight = new THREE.PointLight(0x22c55e, 3.0, 7.5, 1.6);
   ufoLight.position.set(0, 0, frontLen * 0.72);
   pyramidGroup.add(ufoLight);
@@ -862,7 +964,7 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
   pyramidGroup.position.z = -frontLen;
   root.add(pyramidGroup);
 
-  // 4. Flying Metallic Sparks / Debris Particles
+  // 5. Flying Metallic Sparks / Debris Particles
   const debrisList = [];
   const sparkMat = new THREE.MeshBasicMaterial({ color: 0x86efac });
   for (let i = 0; i < 14; i++) {
@@ -886,57 +988,130 @@ function createBreachObject(wallSide, wallPos, inwardNormal, penetration, diff) 
     warnInner,
     warnMat,
     tearGroup,
+    wireSpark,
+    mistGroup,
+    mistParticles,
     pyramidGroup,
+    ufoLight,
     debrisList,
     frontLen,
     baseRad,
     penetration,
     currentDepth: 0,
-    phase: 'telegraph', // telegraph -> strike -> hold -> retract -> done
+    phase: 'telegraph', // telegraph -> strike -> hold -> retract -> open (permanent!) OR impaled (permanent!)
+    isReStrike: false,
     timer: 0,
     warnDuration: diff.warnDuration,
     strikeDuration: diff.strikeDuration,
     holdDuration: diff.holdDuration,
     retractDuration: diff.retractDuration,
-    struckSoundPlayed: false,
+    impaleTargetDepth: diff.impaleDepth,
   };
+}
+
+function canImpaleHere(candidate) {
+  // Never jam an impaled tip right next to a KOZ obstacle box or another impaled tip
+  for (const ob of state.obstacles) {
+    if (Math.abs(ob.z - candidate.wallPos.z) < 1.65) return false;
+  }
+  for (const other of state.breaches) {
+    if (other !== candidate && other.phase === 'impaled') {
+      if (Math.abs(other.wallPos.z - candidate.wallPos.z) < 2.2) return false;
+    }
+  }
+  return true;
+}
+
+function reStrikeOpenBreach(b, diff) {
+  b.phase = 'telegraph';
+  b.isReStrike = true;
+  b.timer = 0;
+  b.warnDuration = diff.warnDuration * 0.85;
+  b.strikeDuration = diff.strikeDuration;
+  b.holdDuration = diff.holdDuration;
+  b.retractDuration = diff.retractDuration;
+  b.penetration = diff.penetration;
+  b.warnRing.visible = true;
+  b.warnInner.visible = true;
+  b.mistGroup.visible = false;
+  sound.playWarning();
+}
+
+function countActiveBreaches() {
+  let n = 0;
+  for (const b of state.breaches) {
+    if (b.phase === 'telegraph' || b.phase === 'strike' || b.phase === 'hold' || b.phase === 'retract') n++;
+  }
+  return n;
 }
 
 function spawnAlienBreach(forcedSide = null) {
   const diff = DIFFICULTIES[state.difficulty];
-  if (state.breaches.length >= diff.maxConcurrent) return;
+  if (countActiveBreaches() >= diff.maxConcurrent) return;
+
+  // Option #3: Re-stab through an already-open torn breach hole nearby!
+  const openCandidates = state.breaches.filter((b) =>
+    b.phase === 'open' &&
+    (!forcedSide || b.wallSide === forcedSide) &&
+    b.wallPos.z <= state.playerPos.z + 0.5 &&
+    b.wallPos.z >= state.playerPos.z - 5.2
+  );
+  if (openCandidates.length > 0 && Math.random() < diff.reStrikeChance) {
+    const chosen = openCandidates[Math.floor(Math.random() * openCandidates.length)];
+    reStrikeOpenBreach(chosen, diff);
+    return;
+  }
+
+  // Prune only a far-behind open breach (>14m behind player) if over 16 persistent holes
+  if (state.breaches.length >= 16) {
+    const pruneIdx = state.breaches.findIndex((b) => b.phase === 'open' && b.wallPos.z > state.playerPos.z + 14.0);
+    if (pruneIdx !== -1) {
+      state.breachGroup.remove(state.breaches[pruneIdx].root);
+      state.breaches.splice(pruneIdx, 1);
+    }
+  }
 
   // Choose wall side (weighted slightly toward left/right like reference image, plus ceiling/floor!)
   const sides = ['left', 'right', 'left', 'right', 'ceiling', 'floor'];
   const side = forcedSide || sides[Math.floor(Math.random() * sides.length)];
 
-  // Spawn ahead of player within active propeller approach range!
-  const leadDist = 1.65 + Math.random() * 2.85;
-  let z = state.playerPos.z - leadDist;
-  if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
-  if (z > -2.0) z = -2.4;
-
-  // Aim near player's lane with fair variation so dodging is thrilling & readable
-  const wallPos = new THREE.Vector3();
+  // Pick a fresh spot ahead that doesn't overlap an existing torn breach hole
+  let wallPos = null;
   const normal = new THREE.Vector3();
 
-  if (side === 'left') {
-    const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
-    wallPos.set(-CABIN_HALF_W, y, z);
-    normal.set(1, 0, 0);
-  } else if (side === 'right') {
-    const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
-    wallPos.set(CABIN_HALF_W, y, z);
-    normal.set(-1, 0, 0);
-  } else if (side === 'ceiling') {
-    const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
-    wallPos.set(x, CABIN_HEIGHT, z);
-    normal.set(0, -1, 0);
-  } else {
-    const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
-    wallPos.set(x, 0, z);
-    normal.set(0, 1, 0);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const leadDist = 1.65 + Math.random() * 2.85;
+    let z = state.playerPos.z - leadDist;
+    if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
+    if (z > -2.0) z = -2.4;
+
+    const cand = new THREE.Vector3();
+    if (side === 'left') {
+      const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+      cand.set(-CABIN_HALF_W, y, z);
+      normal.set(1, 0, 0);
+    } else if (side === 'right') {
+      const y = THREE.MathUtils.clamp(state.playerPos.y + (Math.random() - 0.5) * 0.75, 0.48, CABIN_HEIGHT - 0.48);
+      cand.set(CABIN_HALF_W, y, z);
+      normal.set(-1, 0, 0);
+    } else if (side === 'ceiling') {
+      const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+      cand.set(x, CABIN_HEIGHT, z);
+      normal.set(0, -1, 0);
+    } else {
+      const x = THREE.MathUtils.clamp(state.playerPos.x + (Math.random() - 0.5) * 0.75, -0.72, 0.72);
+      cand.set(x, 0, z);
+      normal.set(0, 1, 0);
+    }
+
+    const overlaps = state.breaches.some((b) => b.wallPos.distanceTo(cand) < 1.15);
+    if (!overlaps) {
+      wallPos = cand;
+      break;
+    }
   }
+
+  if (!wallPos) return;
 
   const breach = createBreachObject(side, wallPos, normal, diff.penetration, diff);
   state.breaches.push(breach);
@@ -949,9 +1124,9 @@ function updateBreaches(dt) {
 
   if (state.nextBreachTimer <= 0 && state.playerPos.z > AIRLOCK_Z + 2.8) {
     spawnAlienBreach();
-    if (Math.random() < diff.doubleChance && state.breaches.length < diff.maxConcurrent) {
-      // Twin staggered breach from an opposite/adjacent wall!
-      const lastSide = state.breaches[state.breaches.length - 1]?.wallSide;
+    if (Math.random() < diff.doubleChance && countActiveBreaches() < diff.maxConcurrent) {
+      const activeList = state.breaches.filter((b) => b.phase === 'telegraph' || b.phase === 'strike');
+      const lastSide = activeList[activeList.length - 1]?.wallSide;
       const opposite = lastSide === 'left' ? 'right' : lastSide === 'right' ? 'left' : lastSide === 'ceiling' ? 'floor' : 'ceiling';
       spawnAlienBreach(opposite);
     }
@@ -960,6 +1135,8 @@ function updateBreaches(dt) {
   }
 
   let activeWarnSide = null;
+  let activeWarnReStrike = false;
+  let maxSuction = 0;
 
   for (let i = state.breaches.length - 1; i >= 0; i--) {
     const b = state.breaches[i];
@@ -973,6 +1150,7 @@ function updateBreaches(dt) {
       b.warnMat.opacity = 0.45 + 0.55 * pulse;
       b.warnInner.material.opacity = 0.12 + p * 0.45;
       activeWarnSide = b.wallSide;
+      activeWarnReStrike = b.isReStrike;
 
       if (b.timer >= b.warnDuration) {
         b.phase = 'strike';
@@ -980,10 +1158,15 @@ function updateBreaches(dt) {
         b.warnRing.visible = false;
         b.warnInner.visible = false;
         b.tearGroup.visible = true;
+        b.mistGroup.visible = false;
         b.pyramidGroup.visible = true;
-        // Launch sparks
+        b.ufoLight.visible = true;
+        b.ufoLight.color.setHex(0x22c55e);
+        b.ufoLight.intensity = 3.0;
+        // Launch burst sparks
         for (const d of b.debrisList) {
           d.mesh.visible = true;
+          d.mesh.scale.setScalar(1);
           d.mesh.position.set((Math.random() - 0.5) * 0.5, (Math.random() - 0.5) * 0.5, 0.05);
         }
         sound.playBreach();
@@ -1008,8 +1191,23 @@ function updateBreaches(dt) {
       b.pyramidGroup.rotation.z += dt * 0.45;
 
       if (b.timer >= b.holdDuration) {
-        b.phase = 'retract';
-        b.timer = 0;
+        // Option #3: On Medium/Hard, occasionally jam/break off partway as a permanent impaled hazard!
+        const impaledCount = state.breaches.filter((x) => x.phase === 'impaled').length;
+        if (
+          diff.impaleChance > 0 &&
+          impaledCount < diff.maxImpaled &&
+          Math.random() < diff.impaleChance &&
+          canImpaleHere(b)
+        ) {
+          b.phase = 'impaled';
+          b.timer = 0;
+          b.ufoLight.color.setHex(0xc026d3);
+          b.ufoLight.intensity = 1.4;
+          showToast(t('impaledToast'), true);
+        } else {
+          b.phase = 'retract';
+          b.timer = 0;
+        }
       }
     } else if (b.phase === 'retract') {
       const p = Math.min(1, b.timer / b.retractDuration);
@@ -1017,12 +1215,55 @@ function updateBreaches(dt) {
       b.pyramidGroup.position.z = -b.frontLen + b.currentDepth;
 
       if (b.timer >= b.retractDuration) {
-        b.phase = 'done';
+        // Option #1: NEVER heals! Leaves permanent torn starry hull breach venting cabin air!
+        b.phase = 'open';
+        b.timer = 0;
+        b.currentDepth = 0;
+        b.pyramidGroup.visible = false;
+        b.ufoLight.visible = false;
+        b.mistGroup.visible = true;
+      }
+    } else if (b.phase === 'impaled') {
+      // Settles to permanent jammed depth (~0.90-1.04m) with crackling sparks — deadly static hazard!
+      b.currentDepth = THREE.MathUtils.lerp(b.currentDepth, b.impaleTargetDepth, 1 - Math.exp(-5 * dt));
+      b.pyramidGroup.position.z = -b.frontLen + b.currentDepth;
+      b.wireSpark.visible = Math.sin(state.elapsed * 29 + i * 3.1) > 0.72;
+    } else if (b.phase === 'open') {
+      // Animate continuous decompression mist rushing OUT of cabin into the starry space void
+      for (const m of b.mistParticles) {
+        m.z -= m.speed * dt;
+        if (m.z <= 0.02) {
+          m.z = 1.05 + Math.random() * 0.35;
+          m.angle = Math.random() * Math.PI * 2;
+        }
+        const funnel = 0.25 + (m.z / 1.25) * 0.95;
+        m.mesh.position.set(
+          Math.cos(m.angle) * m.baseRad * funnel,
+          Math.sin(m.angle) * m.baseRad * funnel,
+          m.z
+        );
+      }
+
+      // Occasional severed-wire electrical spark at the torn hull rim
+      b.wireSpark.visible = Math.sin(state.elapsed * 23 + i * 4.7) > 0.86;
+
+      // Realistic vacuum air-leak suction pull when Int-Ball2 flies close to an open breach!
+      if (state.phase === 'playing') {
+        const toHole = b.wallPos.clone().sub(state.playerPos);
+        const dist = toHole.length();
+        const suctionRange = 1.85;
+        if (dist < suctionRange && dist > 0.05) {
+          const factor = Math.pow(1 - dist / suctionRange, 1.45);
+          maxSuction = Math.max(maxSuction, factor);
+          // Pull gently toward the open breach (propellers can easily counter it)
+          const pullStrength = 0.78 * factor;
+          state.playerVel.addScaledVector(toHole.divideScalar(dist), pullStrength * dt);
+        }
       }
     }
 
-    // Update flying debris particles
-    if (b.phase !== 'telegraph') {
+    // Update flying burst debris particles
+    if (b.phase !== 'telegraph' && b.phase !== 'open') {
       for (const d of b.debrisList) {
         if (!d.mesh.visible) continue;
         d.mesh.position.addScaledVector(d.vel, dt);
@@ -1033,28 +1274,31 @@ function updateBreaches(dt) {
       }
     }
 
-    // Check lethal stabbing collision while protruding
+    // Check lethal stabbing collision while protruding (active strike/hold/retract OR permanent impaled tip!)
     if (b.currentDepth > 0.16 && state.phase === 'playing') {
       if (checkPyramidStab(b)) {
         triggerDeath();
         return;
       }
     }
-
-    if (b.phase === 'done') {
-      state.breachGroup.remove(b.root);
-      state.breaches.splice(i, 1);
-    }
   }
 
-  // Update HUD directional breach warning banner
+  sound.updateVacuumHiss(maxSuction);
+
+  // Update HUD directional breach warning or decompression suction indicator
   const banner = document.getElementById('breach-banner');
   if (activeWarnSide) {
-    const keyMap = { left: 'warnLeft', right: 'warnRight', ceiling: 'warnTop', floor: 'warnBottom' };
+    const keyMap = activeWarnReStrike
+      ? { left: 'warnReStrikeLeft', right: 'warnReStrikeRight', ceiling: 'warnReStrikeTop', floor: 'warnReStrikeBottom' }
+      : { left: 'warnLeft', right: 'warnRight', ceiling: 'warnTop', floor: 'warnBottom' };
     banner.textContent = t(keyMap[activeWarnSide] || 'warnBreach');
+    banner.classList.remove('suction');
     banner.classList.add('show');
+  } else if (maxSuction > 0.22) {
+    banner.textContent = t('warnSuction');
+    banner.classList.add('suction', 'show');
   } else {
-    banner.classList.remove('show');
+    banner.classList.remove('show', 'suction');
   }
 }
 
@@ -1468,6 +1712,7 @@ function startMission() {
 function triggerDeath() {
   state.phase = 'dead';
   sound.updatePropellerHum(0);
+  sound.updateVacuumHiss(0);
   sound.playDeath();
   triggerFlash('danger', 650);
   state.shake = 0.35;
@@ -1480,6 +1725,7 @@ function triggerWin(reason) {
   state.phase = 'win';
   state.winReason = reason;
   sound.updatePropellerHum(0);
+  sound.updateVacuumHiss(0);
   sound.playVictory();
   document.getElementById('breach-banner').classList.remove('show');
   document.getElementById('scan-hud').classList.remove('active');
@@ -1720,6 +1966,7 @@ document.getElementById('btn-menu').addEventListener('click', () => {
   state.phase = 'menu';
   sound.updateScanHum(false, 0);
   sound.updatePropellerHum(0);
+  sound.updateVacuumHiss(0);
 });
 
 // Mute toggle
@@ -1740,6 +1987,7 @@ function setRemarkOpen(open) {
     state.phase = 'paused';
     sound.updateScanHum(false, 0);
     sound.updatePropellerHum(0);
+    sound.updateVacuumHiss(0);
   } else if (!open && pausedByRemark) {
     pausedByRemark = false;
     state.phase = 'playing';

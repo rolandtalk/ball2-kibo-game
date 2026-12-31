@@ -9,6 +9,7 @@ class SoundEngine {
     this.ambientGain = null;
     this.propOsc = null;
     this.propGain = null;
+    this.hissGain = null;
     this.started = false;
   }
 
@@ -26,6 +27,7 @@ class SoundEngine {
       this._initAmbient();
       this._initScanTone();
       this._initPropellerHum();
+      this._initVacuumHiss();
     }
   }
 
@@ -40,6 +42,46 @@ class SoundEngine {
     if (this.propGain && this.ctx && m) {
       this.propGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
     }
+    if (this.hissGain && this.ctx && m) {
+      this.hissGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  _initVacuumHiss() {
+    const len = this.ctx.sampleRate * 2;
+    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const data = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      data[i] = Math.random() * 2 - 1;
+    }
+    const src = this.ctx.createBufferSource();
+    src.buffer = buf;
+    src.loop = true;
+
+    const filter = this.ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.value = 1350;
+    filter.Q.value = 1.4;
+
+    const gain = this.ctx.createGain();
+    gain.gain.value = 0;
+
+    src.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    src.start();
+    this.hissGain = gain;
+  }
+
+  updateVacuumHiss(suction01 = 0) {
+    if (!this.ctx || !this.hissGain) return;
+    const now = this.ctx.currentTime;
+    if (this.muted || suction01 <= 0.02) {
+      this.hissGain.gain.setTargetAtTime(0, now, 0.08);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, suction01));
+    this.hissGain.gain.setTargetAtTime(clamped * 0.085, now, 0.08);
   }
 
   _initPropellerHum() {

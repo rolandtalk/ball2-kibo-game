@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b1';
-import { sound } from './audio.js?v=20261231b1';
+import { initI18n, t } from './i18n.js?v=20261231b2';
+import { sound } from './audio.js?v=20261231b2';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -17,53 +17,56 @@ const DIFFICULTIES = {
   easy: {
     id: 'easy',
     labelKey: 'diffEasyShort',
-    breachInterval: [3.2, 4.4],
-    warnDuration: 1.55,
-    strikeDuration: 0.34,
-    holdDuration: 1.0,
-    retractDuration: 0.65,
+    breachInterval: [3.8, 5.2],
+    warnDuration: 1.85,
+    strikeDuration: 0.40,
+    holdDuration: 1.15,
+    retractDuration: 0.75,
     penetration: 1.48,
     maxConcurrent: 1,
     doubleChance: 0.0,
     obstacleCount: 0,
     movingObstacles: false,
-    scanDuration: 0.48,
+    scanDuration: 0.55,
     scanConeAngle: 0.30, // ~17 deg
-    cruiseSpeed: 3.15,
+    cruiseSpeed: 0.82,
+    lateralSpeed: 0.92,
   },
   medium: {
     id: 'medium',
     labelKey: 'diffMediumShort',
-    breachInterval: [2.1, 3.0],
-    warnDuration: 1.18,
-    strikeDuration: 0.26,
-    holdDuration: 1.15,
-    retractDuration: 0.58,
+    breachInterval: [2.6, 3.8],
+    warnDuration: 1.48,
+    strikeDuration: 0.32,
+    holdDuration: 1.25,
+    retractDuration: 0.65,
     penetration: 1.66,
     maxConcurrent: 2,
     doubleChance: 0.22,
     obstacleCount: 7,
     movingObstacles: false,
-    scanDuration: 0.60,
+    scanDuration: 0.65,
     scanConeAngle: 0.25, // ~14.3 deg
-    cruiseSpeed: 3.45,
+    cruiseSpeed: 0.96,
+    lateralSpeed: 1.02,
   },
   hard: {
     id: 'hard',
     labelKey: 'diffHardShort',
-    breachInterval: [1.35, 2.05],
-    warnDuration: 0.88,
-    strikeDuration: 0.20,
-    holdDuration: 1.25,
-    retractDuration: 0.50,
+    breachInterval: [1.8, 2.7],
+    warnDuration: 1.18,
+    strikeDuration: 0.25,
+    holdDuration: 1.35,
+    retractDuration: 0.58,
     penetration: 1.82,
     maxConcurrent: 3,
     doubleChance: 0.48,
     obstacleCount: 13,
     movingObstacles: true,
-    scanDuration: 0.70,
+    scanDuration: 0.75,
     scanConeAngle: 0.21, // ~12 deg
-    cruiseSpeed: 3.85,
+    cruiseSpeed: 1.12,
+    lateralSpeed: 1.12,
   },
 };
 
@@ -904,8 +907,8 @@ function spawnAlienBreach(forcedSide = null) {
   const sides = ['left', 'right', 'left', 'right', 'ceiling', 'floor'];
   const side = forcedSide || sides[Math.floor(Math.random() * sides.length)];
 
-  // Spawn ahead of player so it's always dramatically visible in fixed FPP view!
-  const leadDist = 2.6 + Math.random() * 5.0;
+  // Spawn ahead of player within active propeller approach range!
+  const leadDist = 1.65 + Math.random() * 2.85;
   let z = state.playerPos.z - leadDist;
   if (z < AIRLOCK_Z + 2.2) z = Math.min(state.playerPos.z - 1.4, AIRLOCK_Z + 2.4);
   if (z > -2.0) z = -2.4;
@@ -1079,7 +1082,7 @@ function checkPyramidStab(b) {
 function updateObstacles(dt) {
   for (const ob of state.obstacles) {
     if (ob.driftX !== 0 || ob.driftY !== 0) {
-      ob.phase += dt * 1.15;
+      ob.phase += dt * 0.65;
       const nx = ob.baseX + Math.sin(ob.phase) * ob.driftX;
       const ny = ob.baseY + Math.cos(ob.phase * 0.85) * ob.driftY;
       ob.group.position.x = THREE.MathUtils.clamp(nx, -CABIN_HALF_W + ob.halfX + 0.06, CABIN_HALF_W - ob.halfX - 0.06);
@@ -1343,22 +1346,22 @@ function completeTarget(target) {
 // ============================================================
 function updatePlayerMovement(dt) {
   const diff = DIFFICULTIES[state.difficulty];
-  const lateralSpeed = 2.85;
-  const fwdSpeed = diff.cruiseSpeed * (state.boostHeld || state.keys.has('ShiftLeft') || state.keys.has('ShiftRight') ? 1.55 : 1.0);
+  const lateralSpeed = diff.lateralSpeed;
+  const fwdSpeed = diff.cruiseSpeed * (state.boostHeld || state.keys.has('ShiftLeft') || state.keys.has('ShiftRight') ? 1.45 : 1.0);
 
   let desiredVx = 0;
   let desiredVy = 0;
   let desiredVz = 0;
 
-  // 1. Touch-screen / Mouse drag movement on viewport
+  // 1. Touch-screen / Mouse drag movement on viewport (gentle 8-fan propeller steering)
   if (state.touchActive) {
     const dx = state.touchTargetX - state.playerPos.x;
     const dy = state.touchTargetY - state.playerPos.y;
-    desiredVx = THREE.MathUtils.clamp(dx * 5.2, -lateralSpeed, lateralSpeed);
-    desiredVy = THREE.MathUtils.clamp(dy * 5.2, -lateralSpeed, lateralSpeed);
-    desiredVz = state.reverseHeld ? fwdSpeed * 0.72 : -fwdSpeed;
+    desiredVx = THREE.MathUtils.clamp(dx * 2.2, -lateralSpeed, lateralSpeed);
+    desiredVy = THREE.MathUtils.clamp(dy * 2.2, -lateralSpeed, lateralSpeed);
+    desiredVz = state.reverseHeld ? fwdSpeed * 0.70 : -fwdSpeed;
   } else if (state.reverseHeld) {
-    desiredVz = fwdSpeed * 0.75;
+    desiredVz = fwdSpeed * 0.72;
   } else if (state.boostHeld) {
     desiredVz = -fwdSpeed;
   }
@@ -1367,15 +1370,20 @@ function updatePlayerMovement(dt) {
   if (state.keys.has('KeyA')) desiredVx -= lateralSpeed;
   if (state.keys.has('KeyD')) desiredVx += lateralSpeed;
   if (state.keys.has('KeyW')) desiredVz -= fwdSpeed;
-  if (state.keys.has('KeyS')) desiredVz += fwdSpeed * 0.75;
+  if (state.keys.has('KeyS')) desiredVz += fwdSpeed * 0.70;
   if (state.keys.has('KeyE') || state.keys.has('Space')) desiredVy += lateralSpeed * 0.9;
   if (state.keys.has('KeyQ') || state.keys.has('KeyC')) desiredVy -= lateralSpeed * 0.9;
 
-  // Smooth zero-g thruster acceleration & inertial damping
-  const accel = 8.5;
-  state.playerVel.x = THREE.MathUtils.lerp(state.playerVel.x, desiredVx, 1 - Math.exp(-accel * dt));
-  state.playerVel.y = THREE.MathUtils.lerp(state.playerVel.y, desiredVy, 1 - Math.exp(-accel * dt));
-  state.playerVel.z = THREE.MathUtils.lerp(state.playerVel.z, desiredVz, 1 - Math.exp(-accel * dt));
+  // Realistic ducted-propeller microgravity acceleration & soft zero-g damping
+  const isThrusting = Math.abs(desiredVx) > 0.02 || Math.abs(desiredVy) > 0.02 || Math.abs(desiredVz) > 0.02;
+  const response = isThrusting ? 3.2 : 2.5;
+  state.playerVel.x = THREE.MathUtils.lerp(state.playerVel.x, desiredVx, 1 - Math.exp(-response * dt));
+  state.playerVel.y = THREE.MathUtils.lerp(state.playerVel.y, desiredVy, 1 - Math.exp(-response * dt));
+  state.playerVel.z = THREE.MathUtils.lerp(state.playerVel.z, desiredVz, 1 - Math.exp(-response * dt));
+
+  // Modulate subtle 8-fan ducted propeller hum based on thrust speed
+  const speedNorm = Math.min(1, state.playerVel.length() / (diff.cruiseSpeed * 1.45));
+  sound.updatePropellerHum(speedNorm);
 
   state.playerPos.addScaledVector(state.playerVel, dt);
 
@@ -1448,6 +1456,7 @@ function startMission() {
 
 function triggerDeath() {
   state.phase = 'dead';
+  sound.updatePropellerHum(0);
   sound.playDeath();
   triggerFlash('danger', 650);
   state.shake = 0.35;
@@ -1459,6 +1468,7 @@ function triggerDeath() {
 function triggerWin(reason) {
   state.phase = 'win';
   state.winReason = reason;
+  sound.updatePropellerHum(0);
   sound.playVictory();
   document.getElementById('breach-banner').classList.remove('show');
   document.getElementById('scan-hud').classList.remove('active');
@@ -1698,6 +1708,7 @@ document.getElementById('btn-menu').addEventListener('click', () => {
   document.getElementById('start-modal').classList.remove('hidden');
   state.phase = 'menu';
   sound.updateScanHum(false, 0);
+  sound.updatePropellerHum(0);
 });
 
 // Mute toggle
@@ -1717,6 +1728,7 @@ function setRemarkOpen(open) {
     pausedByRemark = true;
     state.phase = 'paused';
     sound.updateScanHum(false, 0);
+    sound.updatePropellerHum(0);
   } else if (!open && pausedByRemark) {
     pausedByRemark = false;
     state.phase = 'playing';

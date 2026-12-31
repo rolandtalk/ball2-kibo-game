@@ -7,6 +7,8 @@ class SoundEngine {
     this.scanOsc = null;
     this.scanGain = null;
     this.ambientGain = null;
+    this.propOsc = null;
+    this.propGain = null;
     this.started = false;
   }
 
@@ -23,6 +25,7 @@ class SoundEngine {
       this.started = true;
       this._initAmbient();
       this._initScanTone();
+      this._initPropellerHum();
     }
   }
 
@@ -34,6 +37,39 @@ class SoundEngine {
     if (this.scanGain && this.ctx && m) {
       this.scanGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.04);
     }
+    if (this.propGain && this.ctx && m) {
+      this.propGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.06);
+    }
+  }
+
+  _initPropellerHum() {
+    const osc = this.ctx.createOscillator();
+    const filter = this.ctx.createBiquadFilter();
+    const gain = this.ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.value = 118;
+    filter.type = 'bandpass';
+    filter.frequency.value = 240;
+    filter.Q.value = 2.2;
+    gain.gain.value = 0;
+    osc.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start();
+    this.propOsc = osc;
+    this.propGain = gain;
+  }
+
+  updatePropellerHum(thrust01 = 0) {
+    if (!this.ctx || !this.propGain || !this.propOsc) return;
+    const now = this.ctx.currentTime;
+    if (this.muted) {
+      this.propGain.gain.setTargetAtTime(0, now, 0.06);
+      return;
+    }
+    const clamped = Math.max(0, Math.min(1, thrust01));
+    this.propOsc.frequency.setTargetAtTime(112 + clamped * 95, now, 0.09);
+    this.propGain.gain.setTargetAtTime(0.008 + clamped * 0.045, now, 0.09);
   }
 
   _initAmbient() {

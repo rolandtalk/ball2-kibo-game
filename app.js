@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b9';
-import { sound } from './audio.js?v=20261231b9';
+import { initI18n, t } from './i18n.js?v=20261231b10';
+import { sound } from './audio.js?v=20261231b10';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -653,61 +653,83 @@ function buildTargets() {
 // ceiling, and KOZ obstacle boxes from the player's viewpoint!
 // ============================================================
 const BEAM_SEG = 64;
-const FOOTPRINT_RINGS = 5; // radial subdivisions so the filled footprint bends sharply around 90° corners
+const CONE_SLICES = 6;     // axial slices along cone for smooth per-pixel distance & radial fade
+const FOOTPRINT_RINGS = 6; // radial subdivisions so projected light fades to 0 at outer edge & folds cleanly
 
 function buildYellowScanBeam() {
   const beamGroup = new THREE.Group();
 
-  // 1. Dynamic outer volumetric yellow cone (vertex 0 = projector apex, 1..BEAM_SEG = wall/floor/ceiling rim)
+  // 1. Single volumetric yellow light cone with custom GLSL distance + outer-edge radial falloff
+  const coneVertCount = (CONE_SLICES + 1) * BEAM_SEG;
   const coneIndices = [];
-  for (let i = 0; i < BEAM_SEG; i++) {
-    const next = (i + 1) % BEAM_SEG;
-    coneIndices.push(0, i + 1, next + 1);
+  for (let s = 0; s < CONE_SLICES; s++) {
+    const rowA = s * BEAM_SEG;
+    const rowB = (s + 1) * BEAM_SEG;
+    for (let i = 0; i < BEAM_SEG; i++) {
+      const next = (i + 1) % BEAM_SEG;
+      coneIndices.push(rowA + i, rowB + i, rowB + next, rowA + i, rowB + next, rowA + next);
+    }
   }
 
-  const outerGeo = new THREE.BufferGeometry();
-  outerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((BEAM_SEG + 1) * 3), 3));
-  outerGeo.setIndex(coneIndices);
+  const coneGeo = new THREE.BufferGeometry();
+  coneGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array(coneVertCount * 3), 3));
+  coneGeo.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(coneVertCount * 3), 3));
+  coneGeo.setAttribute('aDist', new THREE.BufferAttribute(new Float32Array(coneVertCount), 1));
+  coneGeo.setIndex(coneIndices);
 
-  const outerMat = new THREE.MeshBasicMaterial({
-    color: 0xfacc15,
+  const coneMat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: new THREE.Color(0xfde047) },
+      uIntensity: { value: 0.11 },
+    },
+    vertexShader: `
+      attribute float aDist;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vDist;
+      void main() {
+        vNormalView = normalize(normalMatrix * normal);
+        vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+        vViewDir = normalize(-mvPos.xyz);
+        vDist = aDist;
+        gl_Position = projectionMatrix * mvPos;
+      }
+    `,
+    fragmentShader: `
+      uniform vec3 uColor;
+      uniform float uIntensity;
+      varying vec3 vNormalView;
+      varying vec3 vViewDir;
+      varying float vDist;
+      void main() {
+        // Softly fades to 0 toward outer edges of the cone (no sharp silhouette lines)
+        float edgeDot = abs(dot(normalize(vNormalView), normalize(vViewDir)));
+        float radialFade = pow(edgeDot, 2.3);
+        // Smooth distance attenuation: weaker at farther distances
+        float distFade = exp(-0.44 * vDist) / (1.0 + 0.18 * vDist * vDist);
+        // Smooth emergence right at the sensor lens
+        float nearFade = smoothstep(0.02, 0.30, vDist);
+        float glow = uIntensity * radialFade * distFade * nearFade;
+        gl_FragColor = vec4(uColor * glow, 1.0);
+      }
+    `,
     transparent: true,
-    opacity: 0.045,
-    side: THREE.DoubleSide,
     depthWrite: false,
+    side: THREE.DoubleSide,
     blending: THREE.AdditiveBlending,
   });
-  const beamOuter = new THREE.Mesh(outerGeo, outerMat);
+
+  const beamOuter = new THREE.Mesh(coneGeo, coneMat);
   beamOuter.frustumCulled = false;
   beamGroup.add(beamOuter);
 
-  // 2. Dynamic inner volumetric yellow core cone (30% subtle strength)
-  const innerGeo = new THREE.BufferGeometry();
-  innerGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array((BEAM_SEG + 1) * 3), 3));
-  innerGeo.setIndex(coneIndices);
-
-  const innerMat = new THREE.MeshBasicMaterial({
-    color: 0xfef08a,
-    transparent: true,
-    opacity: 0.065,
-    side: THREE.DoubleSide,
-    depthWrite: false,
-    blending: THREE.AdditiveBlending,
-  });
-  const beamInner = new THREE.Mesh(innerGeo, innerMat);
-  beamInner.frustumCulled = false;
-  beamGroup.add(beamInner);
-
-  // 3. Multi-ring surface-hugging projected yellow light pool (30% subtle strength)
-  // Layout: vertex 0 = center hit, then r=0..FOOTPRINT_RINGS-1 rings of BEAM_SEG vertices
+  // 2. Multi-ring surface-hugging projected yellow light pool (fades smoothly to 0 at outer rim & far distance!)
   const fpVertCount = 1 + FOOTPRINT_RINGS * BEAM_SEG;
   const fpIndices = [];
-  // Center fan to ring 0
   for (let i = 0; i < BEAM_SEG; i++) {
     const next = (i + 1) % BEAM_SEG;
     fpIndices.push(0, 1 + i, 1 + next);
   }
-  // Quads between consecutive rings
   for (let r = 0; r < FOOTPRINT_RINGS - 1; r++) {
     const baseA = 1 + r * BEAM_SEG;
     const baseB = 1 + (r + 1) * BEAM_SEG;
@@ -724,7 +746,7 @@ function buildYellowScanBeam() {
   const fpMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.10,
+    opacity: 0.28,
     side: THREE.DoubleSide,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
@@ -733,7 +755,7 @@ function buildYellowScanBeam() {
   beamFootprint.frustumCulled = false;
   beamGroup.add(beamFootprint);
 
-  // 4. Compact 30% projected surface-hugging ring (large outer ring & spokes removed)
+  // 3. Compact 30% projected surface-hugging ring (attenuates softly with distance)
   const ringIndices = [];
   for (let i = 0; i < BEAM_SEG; i++) {
     const next = (i + 1) % BEAM_SEG;
@@ -747,7 +769,7 @@ function buildYellowScanBeam() {
   const ringMat = new THREE.MeshBasicMaterial({
     color: 0xfde047,
     transparent: true,
-    opacity: 0.30,
+    opacity: 0.28,
     side: THREE.DoubleSide,
     depthWrite: false,
   });
@@ -755,13 +777,13 @@ function buildYellowScanBeam() {
   beamRing.frustumCulled = false;
   beamGroup.add(beamRing);
 
-  // 5. Subtle center bullseye dot flush on the hit surface
+  // 4. Subtle center bullseye dot flush on the hit surface
   const centerDot = new THREE.Mesh(
     new THREE.RingGeometry(0.015, 0.028, 20),
     new THREE.MeshBasicMaterial({
       color: 0xffffff,
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.42,
       side: THREE.DoubleSide,
       depthWrite: false,
     })
@@ -772,7 +794,6 @@ function buildYellowScanBeam() {
 
   state.beamGroup = beamGroup;
   state.beamOuter = beamOuter;
-  state.beamInner = beamInner;
   state.beamFootprint = beamFootprint;
   state.beamRing = beamRing;
   state.beamReticle = centerDot;
@@ -1662,38 +1683,35 @@ function updateScannerBeam(dt) {
   const outerAngle = diff.scanConeAngle * 0.46;
   const ringOutAngle = outerAngle * 0.30;
   const ringInAngle  = ringOutAngle * 0.84;
-  const coreAngle    = outerAngle * 0.48;
 
+  const cosOut = Math.cos(outerAngle), sinOut = Math.sin(outerAngle);
   const cosRingOut = Math.cos(ringOutAngle), sinRingOut = Math.sin(ringOutAngle);
   const cosRingIn  = Math.cos(ringInAngle),  sinRingIn  = Math.sin(ringInAngle);
-  const cosCore    = Math.cos(coreAngle),    sinCore    = Math.sin(coreAngle);
 
-  const outerArr = state.beamOuter.geometry.attributes.position.array;
-  const innerArr = state.beamInner.geometry.attributes.position.array;
-  const ringArr  = state.beamRing.geometry.attributes.position.array;
-  const fpPosArr = state.beamFootprint.geometry.attributes.position.array;
-  const fpColArr = state.beamFootprint.geometry.attributes.color.array;
+  const conePosArr  = state.beamOuter.geometry.attributes.position.array;
+  const coneNormArr = state.beamOuter.geometry.attributes.normal.array;
+  const coneDistArr = state.beamOuter.geometry.attributes.aDist.array;
+  const ringArr     = state.beamRing.geometry.attributes.position.array;
+  const fpPosArr    = state.beamFootprint.geometry.attributes.position.array;
+  const fpColArr    = state.beamFootprint.geometry.attributes.color.array;
 
-  // Helper to compute surface-aware yellow tint (makes 90° wall vs floor vs ceiling creases pop!)
-  const setFootprintColor = (arr, idx3, norm, ray, falloff) => {
-    const ndl = Math.max(0.18, -(norm.x * ray.x + norm.y * ray.y + norm.z * ray.z));
-    // Distinct warm shift between vertical walls (gold) and floor/ceiling (bright lemon-amber)
+  // Helper: smooth radial falloff -> 0 at outer edge AND smooth distance attenuation!
+  const setFootprintColor = (arr, idx3, norm, ray, rFrac, hitDist) => {
+    const ndl = Math.max(0.15, -(norm.x * ray.x + norm.y * ray.y + norm.z * ray.z));
+    const radial = Math.pow(Math.max(0, 1.0 - rFrac), 2.35); // smoothly hits 0.0 at outer rim!
+    const distAtten = Math.exp(-0.34 * hitDist) / (1.0 + 0.16 * hitDist * hitDist);
     const isHoriz = Math.abs(norm.y) > 0.5;
-    const shade = (0.45 + 0.55 * ndl) * falloff;
+    const shade = (0.40 + 0.60 * ndl) * radial * distAtten;
     arr[idx3]     = (isHoriz ? 1.00 : 0.98) * shade;
-    arr[idx3 + 1] = (isHoriz ? 0.94 : 0.78) * shade;
-    arr[idx3 + 2] = (isHoriz ? 0.36 : 0.14) * shade;
+    arr[idx3 + 1] = (isHoriz ? 0.93 : 0.80) * shade;
+    arr[idx3 + 2] = (isHoriz ? 0.36 : 0.16) * shade;
   };
-
-  // Apex vertex 0 for both cones
-  outerArr[0] = origin.x; outerArr[1] = origin.y; outerArr[2] = origin.z;
-  innerArr[0] = origin.x; innerArr[1] = origin.y; innerArr[2] = origin.z;
 
   // Footprint center vertex 0
   fpPosArr[0] = _centerPos.x; fpPosArr[1] = _centerPos.y; fpPosArr[2] = _centerPos.z;
-  setFootprintColor(fpColArr, 0, _centerNorm, dir, 1.0);
+  setFootprintColor(fpColArr, 0, _centerNorm, dir, 0.0, centerDist);
 
-  // Precompute ring angular cosines/sines for the 5 footprint radial rings
+  // Precompute ring angular cosines/sines for the 6 footprint radial rings
   const ringCos = [];
   const ringSin = [];
   for (let r = 0; r < FOOTPRINT_RINGS; r++) {
@@ -1702,7 +1720,7 @@ function updateScannerBeam(dt) {
     ringSin.push(Math.sin(a));
   }
 
-  // Raycast perimeter + multi-ring surface footprint onto walls, floor, ceiling, airlock & KOZ boxes!
+  // Raycast multi-slice volumetric cone + feathered surface footprint + compact 30% ring
   for (let i = 0; i < BEAM_SEG; i++) {
     const c = BEAM_COS[i];
     const s = BEAM_SIN[i];
@@ -1710,22 +1728,37 @@ function updateScannerBeam(dt) {
     const ty = _beamRight.y * c + _beamUp.y * s;
     const tz = _beamRight.z * c + _beamUp.z * s;
 
-    // Multi-ring footprint rays (r = 0..FOOTPRINT_RINGS-1; last ring IS outerAngle!)
+    // Outward cone normal along ray i (smoothly perpendicular to cone surface for radial edge fading!)
+    const nx = tx * cosOut - dir.x * sinOut;
+    const ny = ty * cosOut - dir.y * sinOut;
+    const nz = tz * cosOut - dir.z * sinOut;
+
+    // Multi-ring surface footprint rays (last ring IS outerAngle!)
     for (let r = 0; r < FOOTPRINT_RINGS; r++) {
       const cr = ringCos[r];
       const sr = ringSin[r];
       _rayDir.set(dir.x * cr + tx * sr, dir.y * cr + ty * sr, dir.z * cr + tz * sr).normalize();
-      raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
+      const hitT = raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
 
       const fpIdx = (1 + r * BEAM_SEG + i) * 3;
       fpPosArr[fpIdx] = _hitPos.x; fpPosArr[fpIdx + 1] = _hitPos.y; fpPosArr[fpIdx + 2] = _hitPos.z;
-      const falloff = 1.0 - (r / FOOTPRINT_RINGS) * 0.45;
-      setFootprintColor(fpColArr, fpIdx, _hitNorm, _rayDir, falloff);
+      const rFrac = (r + 1) / FOOTPRINT_RINGS;
+      setFootprintColor(fpColArr, fpIdx, _hitNorm, _rayDir, rFrac, hitT);
 
-      // Reuse outermost ring hit for outer volumetric cone rim
+      // Populate multi-slice volumetric cone along this exact outer perimeter ray!
       if (r === FOOTPRINT_RINGS - 1) {
-        const vIdx = (i + 1) * 3;
-        outerArr[vIdx] = _hitPos.x; outerArr[vIdx + 1] = _hitPos.y; outerArr[vIdx + 2] = _hitPos.z;
+        for (let sl = 0; sl <= CONE_SLICES; sl++) {
+          const frac = sl === 0 ? 0.015 : sl / CONE_SLICES;
+          const vIdx = sl * BEAM_SEG + i;
+          const p3 = vIdx * 3;
+          conePosArr[p3]     = origin.x + (_hitPos.x - origin.x) * frac;
+          conePosArr[p3 + 1] = origin.y + (_hitPos.y - origin.y) * frac;
+          conePosArr[p3 + 2] = origin.z + (_hitPos.z - origin.z) * frac;
+          coneNormArr[p3]     = nx;
+          coneNormArr[p3 + 1] = ny;
+          coneNormArr[p3 + 2] = nz;
+          coneDistArr[vIdx]   = hitT * frac;
+        }
       }
     }
 
@@ -1739,16 +1772,11 @@ function updateScannerBeam(dt) {
     _rayDir.set(dir.x * cosRingIn + tx * sinRingIn, dir.y * cosRingIn + ty * sinRingIn, dir.z * cosRingIn + tz * sinRingIn).normalize();
     raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
     ringArr[rInIdx] = _hitPos.x; ringArr[rInIdx + 1] = _hitPos.y; ringArr[rInIdx + 2] = _hitPos.z;
-
-    // Inner subtle core cone ray
-    _rayDir.set(dir.x * cosCore + tx * sinCore, dir.y * cosCore + ty * sinCore, dir.z * cosCore + tz * sinCore).normalize();
-    raycastCabinSurface(origin, _rayDir, maxRange, _hitPos, _hitNorm);
-    const vIdx = (i + 1) * 3;
-    innerArr[vIdx] = _hitPos.x; innerArr[vIdx + 1] = _hitPos.y; innerArr[vIdx + 2] = _hitPos.z;
   }
 
   state.beamOuter.geometry.attributes.position.needsUpdate = true;
-  state.beamInner.geometry.attributes.position.needsUpdate = true;
+  state.beamOuter.geometry.attributes.normal.needsUpdate = true;
+  state.beamOuter.geometry.attributes.aDist.needsUpdate = true;
   state.beamFootprint.geometry.attributes.position.needsUpdate = true;
   state.beamFootprint.geometry.attributes.color.needsUpdate = true;
   state.beamRing.geometry.attributes.position.needsUpdate = true;
@@ -1805,19 +1833,20 @@ function updateScannerBeam(dt) {
   const scanLabel = document.getElementById('scan-hud-label');
   const scanFill = document.getElementById('scan-bar-fill');
 
+  const ringDistFade = THREE.MathUtils.clamp(Math.exp(-0.22 * centerDist), 0.25, 1.0);
+
   if (lockedTarget && state.phase === 'playing') {
     lockedTarget.scanProgress = Math.min(1, lockedTarget.scanProgress + dt / diff.scanDuration);
     lockedTarget.progRing.visible = true;
     const s = 0.4 + lockedTarget.scanProgress * 0.9;
     lockedTarget.progRing.scale.set(s, s, 1);
 
-    // Gently brighten 30%-strength beam & compact projected ring on active lock
-    state.beamOuter.material.opacity = 0.10;
-    state.beamInner.material.opacity = 0.14;
-    state.beamFootprint.material.opacity = 0.16;
+    // Gently brighten distance-attenuated volumetric cone & ring on active lock
+    state.beamOuter.material.uniforms.uIntensity.value = 0.20;
+    state.beamFootprint.material.opacity = 0.42;
     state.beamRing.material.color.setHex(0xfef9c3);
-    state.beamRing.material.opacity = 0.48;
-    beamSpotLight.intensity = 1.1;
+    state.beamRing.material.opacity = 0.48 * ringDistFade;
+    beamSpotLight.intensity = 1.0 * ringDistFade;
 
     sound.updateScanHum(true, lockedTarget.scanProgress);
 
@@ -1829,12 +1858,11 @@ function updateScannerBeam(dt) {
       completeTarget(lockedTarget);
     }
   } else {
-    state.beamOuter.material.opacity = 0.045;
-    state.beamInner.material.opacity = 0.065;
-    state.beamFootprint.material.opacity = 0.10;
+    state.beamOuter.material.uniforms.uIntensity.value = 0.11;
+    state.beamFootprint.material.opacity = 0.28;
     state.beamRing.material.color.setHex(0xfde047);
-    state.beamRing.material.opacity = 0.30;
-    beamSpotLight.intensity = 0.60;
+    state.beamRing.material.opacity = 0.28 * ringDistFade;
+    beamSpotLight.intensity = 0.58 * ringDistFade;
     sound.updateScanHum(false, 0);
     scanHud.classList.remove('active');
 

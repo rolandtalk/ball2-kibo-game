@@ -160,60 +160,130 @@ class SoundEngine {
   }
 
   playWarning() {
+    // High-tone urgent UFO approach alert (crisp high-pitched sci-fi sonar pulses)
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
-    for (let i = 0; i < 2; i++) {
+    for (let i = 0; i < 3; i++) {
+      const t0 = now + i * 0.14;
       const osc = this.ctx.createOscillator();
+      const overtone = this.ctx.createOscillator();
       const g = this.ctx.createGain();
-      osc.type = 'sawtooth';
-      osc.frequency.setValueAtTime(240, now + i * 0.16);
-      osc.frequency.exponentialRampToValueAtTime(140, now + i * 0.16 + 0.13);
-      g.gain.setValueAtTime(0.001, now + i * 0.16);
-      g.gain.linearRampToValueAtTime(0.075, now + i * 0.16 + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.14);
+      const og = this.ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(1420 + i * 160, t0);
+      osc.frequency.exponentialRampToValueAtTime(1880 + i * 180, t0 + 0.09);
+
+      overtone.type = 'triangle';
+      overtone.frequency.setValueAtTime(2840 + i * 320, t0);
+      overtone.frequency.exponentialRampToValueAtTime(3400 + i * 320, t0 + 0.09);
+
+      g.gain.setValueAtTime(0.001, t0);
+      g.gain.linearRampToValueAtTime(0.095, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + 0.115);
+
+      og.gain.setValueAtTime(0.001, t0);
+      og.gain.linearRampToValueAtTime(0.035, t0 + 0.012);
+      og.gain.exponentialRampToValueAtTime(0.001, t0 + 0.10);
+
       osc.connect(g);
+      overtone.connect(og);
       g.connect(this.ctx.destination);
-      osc.start(now + i * 0.16);
-      osc.stop(now + i * 0.16 + 0.15);
+      og.connect(this.ctx.destination);
+
+      osc.start(t0);
+      osc.stop(t0 + 0.12);
+      overtone.start(t0);
+      overtone.stop(t0 + 0.11);
     }
   }
 
   playBreach() {
+    // Deep low-tone heavy metallic "KUAN!!" (哐!) steel hull breach impact
     if (this.muted || !this.ctx) return;
     const now = this.ctx.currentTime;
-    // Metallic noise burst
-    const len = Math.floor(this.ctx.sampleRate * 0.35);
+
+    // 1. Sharp metallic "K-" steel-rip transient attack
+    const len = Math.floor(this.ctx.sampleRate * 0.42);
     const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
     const data = buf.getChannelData(0);
     for (let i = 0; i < len; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (len * 0.32));
+      const env = Math.exp(-i / (len * 0.16)) + 0.35 * Math.exp(-i / (len * 0.55));
+      data[i] = (Math.random() * 2 - 1) * env;
     }
     const noise = this.ctx.createBufferSource();
     noise.buffer = buf;
-    const filter = this.ctx.createBiquadFilter();
-    filter.type = 'bandpass';
-    filter.frequency.setValueAtTime(620, now);
-    filter.frequency.exponentialRampToValueAtTime(120, now + 0.34);
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(0.22, now);
-    g.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-    noise.connect(filter);
-    filter.connect(g);
-    g.connect(this.ctx.destination);
+    const nFilter = this.ctx.createBiquadFilter();
+    nFilter.type = 'bandpass';
+    nFilter.Q.value = 1.6;
+    nFilter.frequency.setValueAtTime(980, now);
+    nFilter.frequency.exponentialRampToValueAtTime(140, now + 0.38);
+    const ng = this.ctx.createGain();
+    ng.gain.setValueAtTime(0.28, now);
+    ng.gain.exponentialRampToValueAtTime(0.001, now + 0.40);
+    noise.connect(nFilter);
+    nFilter.connect(ng);
+    ng.connect(this.ctx.destination);
     noise.start(now);
 
-    // Alien pyramid resonant sub-thrum
+    // 2. Resonant low metallic "KUAAAN-NG" steel-plate gong partials with FM strike bite
+    const clangFilter = this.ctx.createBiquadFilter();
+    clangFilter.type = 'lowpass';
+    clangFilter.Q.value = 3.2;
+    clangFilter.frequency.setValueAtTime(1050, now);
+    clangFilter.frequency.exponentialRampToValueAtTime(150, now + 0.92);
+
+    const clangMaster = this.ctx.createGain();
+    clangMaster.gain.setValueAtTime(0.001, now);
+    clangMaster.gain.linearRampToValueAtTime(0.26, now + 0.008);
+    clangMaster.gain.exponentialRampToValueAtTime(0.001, now + 0.98);
+    clangFilter.connect(clangMaster);
+    clangMaster.connect(this.ctx.destination);
+
+    // Brief FM modulator for raw steel clang bite
+    const mod = this.ctx.createOscillator();
+    const modGain = this.ctx.createGain();
+    mod.type = 'sine';
+    mod.frequency.setValueAtTime(74, now);
+    modGain.gain.setValueAtTime(160, now);
+    modGain.gain.exponentialRampToValueAtTime(4, now + 0.28);
+    mod.connect(modGain);
+    mod.start(now);
+    mod.stop(now + 0.32);
+
+    // Inharmonic low steel bulkhead resonant modes (gives the iconic "KUAN!" ring)
+    const partials = [
+      { f0: 96,  f1: 72,  type: 'triangle', amp: 0.45 },
+      { f0: 148, f1: 118, type: 'sawtooth', amp: 0.26 },
+      { f0: 218, f1: 184, type: 'triangle', amp: 0.20 },
+      { f0: 316, f1: 274, type: 'sine',     amp: 0.14 },
+    ];
+    for (const p of partials) {
+      const osc = this.ctx.createOscillator();
+      const pg = this.ctx.createGain();
+      osc.type = p.type;
+      osc.frequency.setValueAtTime(p.f0, now);
+      osc.frequency.exponentialRampToValueAtTime(p.f1, now + 0.90);
+      modGain.connect(osc.frequency);
+      pg.gain.value = p.amp;
+      osc.connect(pg);
+      pg.connect(clangFilter);
+      osc.start(now);
+      osc.stop(now + 1.0);
+    }
+
+    // 3. Heavy low-tone sub-bass shockwave thump
     const sub = this.ctx.createOscillator();
     const sg = this.ctx.createGain();
-    sub.type = 'sawtooth';
-    sub.frequency.setValueAtTime(115, now);
-    sub.frequency.exponentialRampToValueAtTime(42, now + 0.45);
-    sg.gain.setValueAtTime(0.14, now);
-    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.45);
+    sub.type = 'sine';
+    sub.frequency.setValueAtTime(118, now);
+    sub.frequency.exponentialRampToValueAtTime(34, now + 0.72);
+    sg.gain.setValueAtTime(0.32, now);
+    sg.gain.exponentialRampToValueAtTime(0.001, now + 0.75);
     sub.connect(sg);
     sg.connect(this.ctx.destination);
     sub.start(now);
-    sub.stop(now + 0.46);
+    sub.stop(now + 0.78);
   }
 
   playTargetScanned() {

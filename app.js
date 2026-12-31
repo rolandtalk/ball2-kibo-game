@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b16';
-import { sound } from './audio.js?v=20261231b16';
+import { initI18n, t } from './i18n.js?v=20261231b17';
+import { sound } from './audio.js?v=20261231b17';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
@@ -240,25 +240,25 @@ const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'hi
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.18;
+renderer.toneMappingExposure = 0.78;
 container.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0x040b16);
-scene.fog = new THREE.FogExp2(0x061224, 0.036);
+scene.background = new THREE.Color(0x02060e);
+scene.fog = new THREE.FogExp2(0x040b16, 0.042);
 
 const camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.06, 65);
 camera.rotation.order = 'YXZ';
 scene.add(camera);
 
-// Lighting
-scene.add(new THREE.AmbientLight(0xcbd5e1, 0.85));
-scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 0.72));
+// Lighting (reduced to ~60% for moody, realistic dim space cabin ambiance)
+scene.add(new THREE.AmbientLight(0xcbd5e1, 0.51));
+scene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 0.43));
 
-const playerHeadLight = new THREE.PointLight(0xe0f2fe, 1.35, 11, 1.6);
+const playerHeadLight = new THREE.PointLight(0xe0f2fe, 0.81, 10, 1.6);
 scene.add(playerHeadLight);
 
-const beamSpotLight = new THREE.PointLight(0xfacc15, 2.2, 4.8, 1.8);
+const beamSpotLight = new THREE.PointLight(0xfacc15, 0.6, 4.8, 1.8);
 scene.add(beamSpotLight);
 
 // ============================================================
@@ -292,8 +292,10 @@ const state = {
   joyPointerId: null,
   touchActive: false,
   touchPointerId: null,
+  touchNormX: 0,
   touchTargetX: 0,
   touchTargetY: 1.15,
+  recenterActive: false,
   reverseHeld: false,
   boostHeld: false,
   keys: new Set(),
@@ -353,12 +355,12 @@ function buildSpaceCabin() {
   const railMat = new THREE.MeshStandardMaterial({
     color: 0x3b82f6,
     emissive: 0x1d4ed8,
-    emissiveIntensity: 0.25,
+    emissiveIntensity: 0.15,
     roughness: 0.35,
     metalness: 0.5,
   });
 
-  const ledStripMat = new THREE.MeshBasicMaterial({ color: 0xe0f2fe });
+  const ledStripMat = new THREE.MeshBasicMaterial({ color: 0x7c95ad });
 
   // Left Wall (X = -CABIN_HALF_W)
   const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(CABIN_LENGTH, CABIN_HEIGHT), wallMat);
@@ -403,9 +405,9 @@ function buildSpaceCabin() {
     cabin.add(strip);
   }
 
-  // Corridor ceiling accent lights (spaced point lights for depth)
+  // Corridor ceiling accent lights (60% dimmed spaced point lights for depth)
   for (let z = -4; z >= -34; z -= 7.5) {
-    const pt = new THREE.PointLight(0x93c5fd, 1.4, 9.5, 1.7);
+    const pt = new THREE.PointLight(0x93c5fd, 0.84, 9.5, 1.7);
     pt.position.set(0, CABIN_HEIGHT - 0.25, z);
     cabin.add(pt);
   }
@@ -420,7 +422,7 @@ function buildSpaceCabin() {
     }
   }
 
-  // Bay 0 Back Closeout Wall (Z = 0)
+  // Bay 0 Back Closeout Wall (Z = 0, visible when Ball2 rotates 180° to its back!)
   const bay0 = new THREE.Mesh(
     new THREE.PlaneGeometry(CABIN_HALF_W * 2, CABIN_HEIGHT),
     new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.7, metalness: 0.4 })
@@ -428,6 +430,15 @@ function buildSpaceCabin() {
   bay0.position.set(0, CABIN_HEIGHT / 2, 0);
   bay0.rotation.y = Math.PI;
   cabin.add(bay0);
+
+  // Stylized Bay 0 Docking Station Ring (helps orient when looking back)
+  const dockRing = new THREE.Mesh(
+    new THREE.TorusGeometry(0.42, 0.032, 12, 36),
+    new THREE.MeshBasicMaterial({ color: 0x0d9488 })
+  );
+  dockRing.position.set(0, CABIN_HEIGHT / 2, -0.04);
+  dockRing.rotation.y = Math.PI;
+  cabin.add(dockRing);
 
   // ========================================================
   // AIRLOCK END WALL (Z = -36.0m)
@@ -1543,32 +1554,56 @@ function rayIntersectsBox(origin, dir, boxCenter, hx, hy, hz, maxT) {
 
 function updateLookOrientation(dt) {
   // Keyboard arrow fallback for aiming joystick
-  const arrowSpeed = 2.6;
-  let keyAimActive = false;
-  if (state.keys.has('ArrowLeft'))  { state.joyX = Math.max(-1, state.joyX - arrowSpeed * dt); keyAimActive = true; }
-  if (state.keys.has('ArrowRight')) { state.joyX = Math.min( 1, state.joyX + arrowSpeed * dt); keyAimActive = true; }
-  if (state.keys.has('ArrowUp'))    { state.joyY = Math.max(-1, state.joyY - arrowSpeed * dt); keyAimActive = true; }
-  if (state.keys.has('ArrowDown'))  { state.joyY = Math.min( 1, state.joyY + arrowSpeed * dt); keyAimActive = true; }
+  let keyX = 0;
+  let keyY = 0;
+  if (state.keys.has('ArrowLeft'))  keyX -= 1;
+  if (state.keys.has('ArrowRight')) keyX += 1;
+  if (state.keys.has('ArrowUp'))    keyY -= 1;
+  if (state.keys.has('ArrowDown'))  keyY += 1;
+  const keyAimActive = keyX !== 0 || keyY !== 0;
 
-  // Gently spring joystick back toward hallway center when released
-  if (state.joyPointerId === null && !keyAimActive) {
-    const decay = Math.exp(-5.0 * dt);
+  if (keyAimActive && state.joyPointerId === null) {
+    state.joyX = keyX;
+    state.joyY = keyY;
+    updateJoystickKnobVisual();
+  } else if (state.joyPointerId === null) {
+    // Gently spring visual thumbstick knob back to center while Ball2 holds its rotated heading!
+    const decay = Math.exp(-8.5 * dt);
     state.joyX *= decay;
     state.joyY *= decay;
     if (Math.abs(state.joyX) < 0.005) state.joyX = 0;
     if (Math.abs(state.joyY) < 0.005) state.joyY = 0;
     updateJoystickKnobVisual();
-  } else if (keyAimActive) {
-    updateJoystickKnobVisual();
   }
 
-  // Ball2 turns its head/camera smoothly toward the joystick direction!
-  // Max ±73 deg yaw (left/right walls), ±64 deg pitch (ceiling/floor)
-  const targetYaw = -state.joyX * 1.28;
-  const targetPitch = -state.joyY * 1.12;
-  const turnLerp = 1 - Math.exp(-8.5 * dt);
-  state.lookYaw = THREE.MathUtils.lerp(state.lookYaw, targetYaw, turnLerp);
-  state.lookPitch = THREE.MathUtils.lerp(state.lookPitch, targetPitch, turnLerp);
+  // Smooth recenter (triggered by double-tapping joystick)
+  if (state.recenterActive) {
+    if (Math.abs(state.joyX) > 0.08 || Math.abs(state.joyY) > 0.08) {
+      state.recenterActive = false;
+    } else {
+      // Shortest angular path back to yaw = 0 (facing Airlock)
+      const wrappedYaw = Math.atan2(Math.sin(state.lookYaw), Math.cos(state.lookYaw));
+      state.lookYaw = THREE.MathUtils.lerp(wrappedYaw, 0, 1 - Math.exp(-9 * dt));
+      state.lookPitch = THREE.MathUtils.lerp(state.lookPitch, 0, 1 - Math.exp(-9 * dt));
+      if (Math.abs(state.lookYaw) < 0.01 && Math.abs(state.lookPitch) < 0.01) {
+        state.lookYaw = 0;
+        state.lookPitch = 0;
+        state.recenterActive = false;
+      }
+      return;
+    }
+  }
+
+  // Full 360° free yaw rotation (Ball2 can rotate all the way around to its back!)
+  // & wide ±77° vertical pitch for ceiling & floor scanning
+  const yawRate = 1.95;   // rad/s (~112 deg/s at full deflection)
+  const pitchRate = 1.55; // rad/s (~89 deg/s at full deflection)
+  if (Math.abs(state.joyX) > 0.04) {
+    state.lookYaw -= state.joyX * yawRate * dt;
+  }
+  if (Math.abs(state.joyY) > 0.04) {
+    state.lookPitch = THREE.MathUtils.clamp(state.lookPitch - state.joyY * pitchRate * dt, -1.35, 1.35);
+  }
 }
 
 // Pre-computed sin/cos table & scratch vectors for zero-allocation surface-conforming beam raycasting
@@ -1843,9 +1878,7 @@ function updateScannerBeam(dt) {
     const dz = Math.abs(target.pos.z - state.playerPos.z);
     if (dz > MAX_SCAN_TILES_Z || dist > MAX_SCAN_DIST_3D || dist < 0.15) continue;
 
-    // Allow scanning targets ahead or right beside Ball2 when looking sideways
-    if (target.pos.z > state.playerPos.z + 0.85) continue;
-
+    // Ball2 can rotate 360° (even to its back!) to scan any target within 2 wall tiles
     const toDir = toT.clone().divideScalar(dist);
     const angle = Math.acos(THREE.MathUtils.clamp(gazeDir.dot(toDir), -1, 1));
 
@@ -1947,30 +1980,38 @@ function updatePlayerMovement(dt) {
   const lateralSpeed = diff.lateralSpeed;
   const fwdSpeed = diff.cruiseSpeed * (state.boostHeld || state.keys.has('ShiftLeft') || state.keys.has('ShiftRight') ? 1.45 : 1.0);
 
-  let desiredVx = 0;
-  let desiredVy = 0;
-  let desiredVz = 0;
+  // Horizontal basis aligned with Ball2's current 360° lookYaw (so turning to its back moves naturally!)
+  const fwdX = -Math.sin(state.lookYaw);
+  const fwdZ = -Math.cos(state.lookYaw);
+  const rightX = Math.cos(state.lookYaw);
+  const rightZ = -Math.sin(state.lookYaw);
 
-  // 1. Touch-screen / Mouse drag movement on viewport (gentle 8-fan propeller steering)
+  let moveFwd = 0;
+  let moveRight = 0;
+  let desiredVy = 0;
+
+  // 1. Touch-screen / Mouse drag movement on viewport (relative to Ball2's facing heading)
   if (state.touchActive) {
-    const dx = state.touchTargetX - state.playerPos.x;
+    moveRight = THREE.MathUtils.clamp(state.touchNormX * 1.15, -1, 1) * lateralSpeed;
     const dy = state.touchTargetY - state.playerPos.y;
-    desiredVx = THREE.MathUtils.clamp(dx * 2.2, -lateralSpeed, lateralSpeed);
     desiredVy = THREE.MathUtils.clamp(dy * 2.2, -lateralSpeed, lateralSpeed);
-    desiredVz = state.reverseHeld ? fwdSpeed * 0.70 : -fwdSpeed;
+    moveFwd = state.reverseHeld ? -fwdSpeed * 0.70 : fwdSpeed;
   } else if (state.reverseHeld) {
-    desiredVz = fwdSpeed * 0.72;
+    moveFwd = -fwdSpeed * 0.72;
   } else if (state.boostHeld) {
-    desiredVz = -fwdSpeed;
+    moveFwd = fwdSpeed;
   }
 
-  // 2. Desktop Keyboard WASD / Q E override/blend
-  if (state.keys.has('KeyA')) desiredVx -= lateralSpeed;
-  if (state.keys.has('KeyD')) desiredVx += lateralSpeed;
-  if (state.keys.has('KeyW')) desiredVz -= fwdSpeed;
-  if (state.keys.has('KeyS')) desiredVz += fwdSpeed * 0.70;
+  // 2. Desktop Keyboard WASD / Q E override/blend (relative to Ball2's facing heading)
+  if (state.keys.has('KeyA')) moveRight -= lateralSpeed;
+  if (state.keys.has('KeyD')) moveRight += lateralSpeed;
+  if (state.keys.has('KeyW')) moveFwd += fwdSpeed;
+  if (state.keys.has('KeyS')) moveFwd -= fwdSpeed * 0.70;
   if (state.keys.has('KeyE') || state.keys.has('Space')) desiredVy += lateralSpeed * 0.9;
   if (state.keys.has('KeyQ') || state.keys.has('KeyC')) desiredVy -= lateralSpeed * 0.9;
+
+  const desiredVx = fwdX * moveFwd + rightX * moveRight;
+  const desiredVz = fwdZ * moveFwd + rightZ * moveRight;
 
   // Realistic ducted-propeller microgravity acceleration & soft zero-g damping
   const isThrusting = Math.abs(desiredVx) > 0.02 || Math.abs(desiredVy) > 0.02 || Math.abs(desiredVz) > 0.02;
@@ -2245,9 +2286,15 @@ function handleJoystickPointer(clientX, clientY) {
   updateJoystickKnobVisual();
 }
 
+let lastJoyTap = 0;
 joyBase.addEventListener('pointerdown', (e) => {
   e.stopPropagation();
   sound.unlock();
+  const nowTap = performance.now();
+  if (nowTap - lastJoyTap < 280) {
+    state.recenterActive = true;
+  }
+  lastJoyTap = nowTap;
   state.joyPointerId = e.pointerId;
   joyBase.setPointerCapture(e.pointerId);
   handleJoystickPointer(e.clientX, e.clientY);
@@ -2275,6 +2322,7 @@ function updateTouchTarget(clientX, clientY) {
   const nx = (clientX / w) * 2 - 1; // [-1, 1] left -> right
   const ny = (clientY / h) * 2 - 1; // [-1, 1] top  -> bottom
 
+  state.touchNormX = nx;
   state.touchTargetX = THREE.MathUtils.clamp(nx * 1.25, -CABIN_HALF_W + 0.24, CABIN_HALF_W - 0.24);
   state.touchTargetY = THREE.MathUtils.clamp(CABIN_HEIGHT / 2 - ny * 1.15, 0.24, CABIN_HEIGHT - 0.24);
 

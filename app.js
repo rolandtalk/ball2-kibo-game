@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { initI18n, t } from './i18n.js?v=20261231b18';
-import { sound } from './audio.js?v=20261231b18';
+import { initI18n, t } from './i18n.js?v=20261231b20';
+import { sound } from './audio.js?v=20261231b20';
 
 // ============================================================
 // CONSTANTS — 500% Extended Kibo Cabin (7.2m * 5 = 36.0m)
